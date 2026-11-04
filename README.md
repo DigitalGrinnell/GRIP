@@ -1,0 +1,89 @@
+# GRIP — GitHub Repository Inventory and Posters
+
+GRIP inventories GitHub repositories and produces editable, printable posters
+of acronym-named apps. It uses Python's standard library; no pip packages or
+Azure services are required.
+
+## Requirements
+
+- Python 3.10 or newer.
+- Git for scanning local clones.
+- [GitHub CLI](https://cli.github.com/) authenticated with `gh auth login`
+  for inventories and remote repository descriptions.
+- A modern browser for editing and printing the standalone HTML poster.
+
+## Produce a New Poster
+
+```sh
+git clone https://github.com/Digital-Grinnell/GRIP.git ~/GitHub/GRIP
+cd ~/GitHub/GRIP
+python3 github_repo_inventory.py Digital-Grinnell
+python3 generate-github-local-apps-poster.py \
+  --scan-dir ~/GitHub \
+  --inventory Digital-Grinnell-Repository-Inventory.md \
+  --output GitHub-Local-Apps-Poster.html
+open GitHub-Local-Apps-Poster.html
+```
+
+The inventory command writes Markdown and landscape print-ready HTML ordered
+by most recent push. The poster merges acronym-named local clones with the
+Markdown inventory, preferring local README expansions and repository descriptions.
+An existing inventory is optional; use `--inventory ""` for local clones only.
+Local clones without an accessible GitHub description use their README instead.
+
+Drag poster blocks to rearrange them, click text to edit, remove unwanted blocks,
+then select **Save Order**. Browser-local edits and ordering are not written back
+to the HTML file. **Reset Layout** discards saved browser state.
+The screen-only GRIP panel contains regeneration commands. Every printed page
+has a GRIP/resources footer with the HTML production date/time in UTC.
+Reprinting does not change that timestamp.
+
+Print using US Letter paper, 100% scale, no browser headers/footers, and background
+graphics enabled. The default is five blocks per page; adjust with `--per-page 4`.
+Fonts scale to fit the pages. Review print preview after edits.
+
+## Included Tools
+
+| File | Purpose |
+|---|---|
+| `generate-github-local-apps-poster.py` | Main editable, paginated acronym poster generator |
+| `github_repo_inventory.py` | Owner inventory in Markdown and print-ready HTML; optional gist publication |
+| `GitHub-Repository-Inventory.py` | Original Markdown-only owner inventory and optional gist publication |
+| `generate_repository_inventory.py` | Print-ready inventory of all repositories accessible to the authenticated CLI account; repeat `--owner` to filter |
+
+Each script supports `--help`. The scripts were moved from the parent GitHub
+workspace into GRIP; filenames remain unchanged for compatibility.
+The poster generator's default scan directory remains `~/GitHub`; inventory and
+output paths are relative to the current working directory.
+
+## Public Examples and Private Reports
+
+[The sample poster](examples/Sample-Poster.html) is generated solely from
+[synthetic repository metadata](examples/Sample-Inventory.md):
+
+```sh
+python3 generate-github-local-apps-poster.py \
+  --scan-dir examples \
+  --inventory examples/Sample-Inventory.md \
+  --output examples/Sample-Poster.html \
+  --title "GRIP Sample Apps"
+```
+
+The original `GitHub-Local-Apps-Poster.html` remains local and is ignored by Git.
+Generated inventories and posters are ignored by default because they may include
+private repository names or descriptions. Only synthetic examples are tracked.
+Review report contents before distributing HTML, PDFs, or gists.
+No automatic publication or deployment is configured.
+
+## Validation
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+## Resources
+
+- [GRIP Source](https://github.com/Digital-Grinnell/GRIP)
+- [Production Instructions](https://github.com/Digital-Grinnell/GRIP#produce-a-new-poster)
+- [Digital-Grinnell Repositories](https://github.com/Digital-Grinnell?tab=repositories)
+- [GitHub CLI Authentication](https://cli.github.com/manual/gh_auth_login)

@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.venv/
+
+# Reports can contain private repository metadata. Publish only synthetic examples.
+*.html
+*.md
+!README.md
+!examples/*.html
+!examples/*.md

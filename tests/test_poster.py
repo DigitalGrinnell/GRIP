@@ -1,0 +1,97 @@
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "generate-github-local-apps-poster.py"
+SPEC = importlib.util.spec_from_file_location("poster", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+poster = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(poster)
+
+
+class PosterTests(unittest.TestCase):
+    def test_synthetic_inventory_and_expansions(self):
+        repos = poster.parse_inventory(ROOT / "examples/Sample-Inventory.md")
+        self.assertEqual([repo["name"] for repo in repos], ["DEMO", "TEST"])
+        self.assertEqual(
+            poster.resolve_full_name(repos[0]),
+            "Digital Exhibit Metadata Organizer",
+        )
+        self.assertEqual(
+            poster.extract_full_name(
+                "GRIP", "# GRIP — GitHub Repository Inventory and Posters",
+                anchored=False, validate=True,
+            ),
+            "GitHub Repository Inventory and Posters",
+        )
+
+    def test_screen_instructions_and_timestamped_footer(self):
+        output = poster.build_html([], "Example", 5)
+        self.assertIn('<aside class="screen-only"', output)
+        self.assertIn("python3 github_repo_inventory.py Digital-Grinnell", output)
+        self.assertIn("python3 generate-github-local-apps-poster.py", output)
+        self.assertIn(".screen-only { display: none !important; }", output)
+        self.assertIn('<footer class="production-footer">', output)
+        self.assertIn("https://github.com/Digital-Grinnell/GRIP", output)
+        self.assertIn("GRIP#produce-a-new-poster", output)
+        self.assertIn("Digital-Grinnell?tab=repositories", output)
+        match = re.search(r'<time datetime="([^"]+)">([^<]+)</time>', output)
+        self.assertIsNotNone(match)
+        assert match is not None
+        produced = datetime.fromisoformat(match[1])
+        self.assertEqual(produced.utcoffset().total_seconds(), 0)
+        self.assertEqual(match[2], produced.strftime("%Y-%m-%d %H:%M:%S UTC"))
+        self.assertNotRegex(output, r"__(?:TITLE|PER_PAGE|PRODUCED_AT|PRODUCED_ISO)__")
+
+    def test_script_data_and_title_are_safe_and_preserved(self):
+        title = 'A "Quote" & </script> __PER_PAGE__'
+        output = poster.build_html(
+            [{"name": "TEST", "description": "</script><script>bad()</script>"}],
+            title, 4,
+        )
+        self.assertEqual(output.count("</script>"), 1)
+        encoded_title = re.search(r"titleEl.textContent = (.+);", output)
+        assert encoded_title is not None
+        self.assertEqual(json.loads(encoded_title[1]), title)
+        self.assertIn("const PER_PAGE = 4;", output)
+        self.assertIn("&lt;/script&gt;", output)
+
+    def test_invalid_page_size(self):
+        with self.assertRaisesRegex(ValueError, "at least 1"):
+            poster.build_html([], "Test", 0)
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--per-page", "0"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("--per-page must be at least 1", result.stderr)
+
+    def test_cli_generates_standalone_synthetic_poster(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "poster.html"
+            result = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT),
+                    "--scan-dir", str(ROOT / "examples"),
+                    "--inventory", str(ROOT / "examples/Sample-Inventory.md"),
+                    "--output", str(output),
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Found 2 acronym repos", result.stdout)
+            html = output.read_text(encoding="utf-8")
+            self.assertIn("Digital Exhibit Metadata Organizer", html)
+            self.assertIn("production-footer", html)
+
+
+if __name__ == "__main__":
+    unittest.main()
