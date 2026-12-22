@@ -17,7 +17,7 @@ from typing import Any
 
 
 API_ROOT = "https://api.github.com"
-DEFAULT_OUTPUT = "Digital-Grinnell-Repository-Inventory-Print.html"
+DEFAULT_OUTPUT = "DigitalGrinnell-Repository-Inventory-Print.html"
 
 
 def parse_args() -> argparse.Namespace:
@@ -35,7 +35,7 @@ def parse_args() -> argparse.Namespace:
         help="Include only this owner (repeatable, case-insensitive).",
     )
     parser.add_argument(
-        "--title", default="Digital-Grinnell Repository Inventory"
+        "--title", default="DigitalGrinnell Repository Inventory"
     )
     return parser.parse_args()
 

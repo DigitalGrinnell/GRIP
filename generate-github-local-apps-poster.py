@@ -80,7 +80,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--inventory",
-        default="Digital-Grinnell-Repository-Inventory.md",
+        default="DigitalGrinnell-Repository-Inventory.md",
         help="Optional inventory Markdown file (from GitHub-Repository-Inventory.py) "
         "whose acronym repos are merged in when the file exists; pass an empty "
         "string to disable",
@@ -558,27 +558,27 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 </div>
 
 <aside class="screen-only" aria-label="GRIP Production Instructions">
-  <strong><a href="https://github.com/Digital-Grinnell/GRIP">GRIP</a>
+  <strong><a href="https://github.com/DigitalGrinnell/GRIP">GRIP</a>
   &mdash; GitHub Repository Inventory and Posters</strong>
   <p>Produce a new poster from your local clones and a fresh GitHub inventory:</p>
   <pre><code>cd ~/GitHub/GRIP
-python3 github_repo_inventory.py Digital-Grinnell
-python3 generate-github-local-apps-poster.py --scan-dir ~/GitHub --inventory Digital-Grinnell-Repository-Inventory.md --output GitHub-Local-Apps-Poster.html
+python3 github_repo_inventory.py DigitalGrinnell
+python3 generate-github-local-apps-poster.py --scan-dir ~/GitHub --inventory DigitalGrinnell-Repository-Inventory.md --output GitHub-Local-Apps-Poster.html
 open GitHub-Local-Apps-Poster.html</code></pre>
   <p>Requires Python 3.10+, Git, and authenticated GitHub CLI
   (<code>gh auth login</code>). Use <code>--inventory ""</code> for local clones only.
   Edit text, drag blocks, and save order before printing on US Letter paper at 100%
   scale with browser headers/footers disabled and background graphics enabled.
   Browser edits stay in local storage, not in this file. Review reports before sharing.</p>
-  <a href="https://github.com/Digital-Grinnell/GRIP#produce-a-new-poster">Full Instructions and Resources</a>
+  <a href="https://github.com/DigitalGrinnell/GRIP#produce-a-new-poster">Full Instructions and Resources</a>
 </aside>
 
 <template id="production-footer-template">
   <footer class="production-footer">
     <div>GRIP &mdash; GitHub Repository Inventory and Posters &middot;
-    <a href="https://github.com/Digital-Grinnell/GRIP">github.com/Digital-Grinnell/GRIP</a></div>
-    <div><a href="https://github.com/Digital-Grinnell/GRIP#produce-a-new-poster">Instructions and Resources: GRIP README</a>
-    &middot; <a href="https://github.com/Digital-Grinnell?tab=repositories">Digital-Grinnell Repositories</a>
+    <a href="https://github.com/DigitalGrinnell/GRIP">github.com/DigitalGrinnell/GRIP</a></div>
+    <div><a href="https://github.com/DigitalGrinnell/GRIP#produce-a-new-poster">Instructions and Resources: GRIP README</a>
+    &middot; <a href="https://github.com/DigitalGrinnell?tab=repositories">DigitalGrinnell Repositories</a>
     &middot; Produced: <time datetime="__PRODUCED_ISO__">__PRODUCED_AT__</time></div>
   </footer>
 </template>

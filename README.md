@@ -15,12 +15,12 @@ Azure services are required.
 ## Produce a New Poster
 
 ```sh
-git clone https://github.com/Digital-Grinnell/GRIP.git ~/GitHub/GRIP
+git clone https://github.com/DigitalGrinnell/GRIP.git ~/GitHub/GRIP
 cd ~/GitHub/GRIP
-python3 github_repo_inventory.py Digital-Grinnell
+python3 github_repo_inventory.py DigitalGrinnell
 python3 generate-github-local-apps-poster.py \
   --scan-dir ~/GitHub \
-  --inventory Digital-Grinnell-Repository-Inventory.md \
+  --inventory DigitalGrinnell-Repository-Inventory.md \
   --output GitHub-Local-Apps-Poster.html
 open GitHub-Local-Apps-Poster.html
 ```
@@ -83,7 +83,7 @@ python3 -m unittest discover -s tests -v
 
 ## Resources
 
-- [GRIP Source](https://github.com/Digital-Grinnell/GRIP)
-- [Production Instructions](https://github.com/Digital-Grinnell/GRIP#produce-a-new-poster)
-- [Digital-Grinnell Repositories](https://github.com/Digital-Grinnell?tab=repositories)
+- [GRIP Source](https://github.com/DigitalGrinnell/GRIP)
+- [Production Instructions](https://github.com/DigitalGrinnell/GRIP#produce-a-new-poster)
+- [DigitalGrinnell Repositories](https://github.com/DigitalGrinnell?tab=repositories)
 - [GitHub CLI Authentication](https://cli.github.com/manual/gh_auth_login)

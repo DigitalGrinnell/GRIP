@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,13 +37,15 @@ class PosterTests(unittest.TestCase):
     def test_screen_instructions_and_timestamped_footer(self):
         output = poster.build_html([], "Example", 5)
         self.assertIn('<aside class="screen-only"', output)
-        self.assertIn("python3 github_repo_inventory.py Digital-Grinnell", output)
+        self.assertIn("python3 github_repo_inventory.py DigitalGrinnell", output)
+        self.assertIn("--inventory DigitalGrinnell-Repository-Inventory.md", output)
         self.assertIn("python3 generate-github-local-apps-poster.py", output)
         self.assertIn(".screen-only { display: none !important; }", output)
         self.assertIn('<footer class="production-footer">', output)
-        self.assertIn("https://github.com/Digital-Grinnell/GRIP", output)
+        self.assertIn("https://github.com/DigitalGrinnell/GRIP", output)
         self.assertIn("GRIP#produce-a-new-poster", output)
-        self.assertIn("Digital-Grinnell?tab=repositories", output)
+        self.assertIn("DigitalGrinnell?tab=repositories", output)
+        self.assertNotIn("Digital-Grinnell", output)
         match = re.search(r'<time datetime="([^"]+)">([^<]+)</time>', output)
         self.assertIsNotNone(match)
         assert match is not None
@@ -50,6 +53,13 @@ class PosterTests(unittest.TestCase):
         self.assertEqual(produced.utcoffset().total_seconds(), 0)
         self.assertEqual(match[2], produced.strftime("%Y-%m-%d %H:%M:%S UTC"))
         self.assertNotRegex(output, r"__(?:TITLE|PER_PAGE|PRODUCED_AT|PRODUCED_ISO)__")
+
+    def test_default_inventory_matches_organization_name(self):
+        with patch.object(sys, "argv", [str(SCRIPT)]):
+            self.assertEqual(
+                poster.parse_args().inventory,
+                "DigitalGrinnell-Repository-Inventory.md",
+            )
 
     def test_script_data_and_title_are_safe_and_preserved(self):
         title = 'A "Quote" & </script> __PER_PAGE__'
