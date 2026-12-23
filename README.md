@@ -14,7 +14,31 @@ Azure services are required.
 
 ## Produce a New Poster
 
+For a poster of local acronym-named repositories only, run:
+
 ```sh
+./run.sh
+```
+
+This writes `GitHub-Local-Apps-Poster.html` next to the script and opens it.
+It scans `~/GitHub` and does not require a GitHub inventory; local README files
+are used for descriptions when available.
+
+To generate the poster and open a responsive side-by-side browser view with a
+shortcut on the macOS Desktop, run:
+
+```sh
+./run.sh desktop
+```
+
+The Desktop shortcut is named `GRIP-Poster-Reference.html`. The viewer is saved
+beside the source poster as `GitHub-Local-Apps-Poster-Side-by-Side.html`. To make
+the viewer for an already-generated poster, run `./display-poster-side-by-side.py`.
+
+To include repositories from a fresh GitHub inventory, run:
+
+```sh
+git clone https://github.com/DigitalGrinnell/GRIP.git ~/GitHub/GRIP
 git clone https://github.com/DigitalGrinnell/GRIP.git ~/GitHub/GRIP
 cd ~/GitHub/GRIP
 python3 github_repo_inventory.py DigitalGrinnell
@@ -24,6 +48,9 @@ python3 generate-github-local-apps-poster.py \
   --output GitHub-Local-Apps-Poster.html
 open GitHub-Local-Apps-Poster.html
 ```
+
+`Digital-Grinnell` is the GitHub user or organization name passed as the inventory
+script's required owner argument; that command adds repositories owned by it.
 
 The inventory command writes Markdown and landscape print-ready HTML ordered
 by most recent push. The poster merges acronym-named local clones with the
@@ -85,5 +112,5 @@ python3 -m unittest discover -s tests -v
 
 - [GRIP Source](https://github.com/DigitalGrinnell/GRIP)
 - [Production Instructions](https://github.com/DigitalGrinnell/GRIP#produce-a-new-poster)
-- [DigitalGrinnell Repositories](https://github.com/DigitalGrinnell?tab=repositories)
+- [Digital-Grinnell Repositories](https://github.com/Digital-Grinnell?tab=repositories)
 - [GitHub CLI Authentication](https://cli.github.com/manual/gh_auth_login)
