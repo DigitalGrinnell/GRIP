@@ -23,15 +23,17 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Iterable, List, Optional, Union
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
 
 
 API_ROOT = "https://api.github.com"
+CENTRAL = ZoneInfo("America/Chicago")
 
 
 @dataclass
@@ -209,11 +211,11 @@ def format_timestamp(value: str) -> str:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return value
-    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return parsed.astimezone(CENTRAL).strftime("%Y-%m-%d %H:%M %Z")
 
 
 def build_markdown(owner: str, repos: Iterable[RepoRecord]) -> str:
-    generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    generated_at = datetime.now(CENTRAL).strftime("%Y-%m-%d %H:%M %Z")
     rows = list(repos)
 
     lines = [
@@ -249,7 +251,7 @@ def build_markdown(owner: str, repos: Iterable[RepoRecord]) -> str:
 
 
 def build_print_html(owner: str, repos: Iterable[RepoRecord]) -> str:
-        generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        generated_at = datetime.now(CENTRAL).strftime("%Y-%m-%d %H:%M %Z")
         rows = list(repos)
 
         body_rows = []

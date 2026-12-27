@@ -11,12 +11,14 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 
 API_ROOT = "https://api.github.com"
+CENTRAL = ZoneInfo("America/Chicago")
 DEFAULT_OUTPUT = "DigitalGrinnell-Repository-Inventory-Print.html"
 
 
@@ -106,7 +108,7 @@ def format_timestamp(value: str | None) -> str:
     if not value:
         return "Never"
     timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return timestamp.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return timestamp.astimezone(CENTRAL).strftime("%Y-%m-%d %H:%M %Z")
 
 
 def repository_row(index: int, repository: dict[str, Any]) -> str:
@@ -129,7 +131,7 @@ def repository_row(index: int, repository: dict[str, Any]) -> str:
 
 
 def render_report(title: str, repositories: list[dict[str, Any]]) -> str:
-    generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    generated = datetime.now(CENTRAL).strftime("%Y-%m-%d %H:%M %Z")
     rows = "\n".join(
         repository_row(index, repository)
         for index, repository in enumerate(repositories, start=1)

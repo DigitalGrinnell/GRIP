@@ -8,6 +8,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,12 +55,16 @@ class PosterTests(unittest.TestCase):
         self.assertIn("GRIP#produce-a-new-poster", output)
         self.assertIn("DigitalGrinnell?tab=repositories", output)
         self.assertNotIn("Digital-Grinnell", output)
+
+    def test_footer_timestamp_uses_central_time(self):
+        output = poster.build_html([], "Example", 5)
         match = re.search(r'<time datetime="([^"]+)">([^<]+)</time>', output)
         self.assertIsNotNone(match)
         assert match is not None
         produced = datetime.fromisoformat(match[1])
-        self.assertEqual(produced.utcoffset().total_seconds(), 0)
-        self.assertEqual(match[2], produced.strftime("%Y-%m-%d %H:%M:%S UTC"))
+        central = produced.astimezone(ZoneInfo("America/Chicago"))
+        self.assertEqual(produced.utcoffset(), central.utcoffset())
+        self.assertEqual(match[2], central.strftime("%Y-%m-%d %H:%M:%S %Z"))
         self.assertNotRegex(output, r"__(?:TITLE|PER_PAGE|PRODUCED_AT|PRODUCED_ISO)__")
 
     def test_default_inventory_matches_organization_name(self):

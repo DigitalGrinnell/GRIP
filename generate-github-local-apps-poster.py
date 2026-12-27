@@ -19,7 +19,7 @@ Blocks are draggable with the mouse so they can be rearranged before printing,
 and all text is click-to-edit. Layout changes persist in the browser's
 localStorage until "Reset Layout" is pressed. Toolbar and editing chrome are
 hidden when printing.
-Every printed page includes GRIP resource links and the production time in UTC.
+Every printed page includes GRIP resource links and the production time in US Central time.
 Screen-only instructions explain how to regenerate the poster.
 
 Usage:
@@ -36,8 +36,9 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 # Manual overrides for acronym -> full name, used when the description does not
 # contain the expansion (or gets it wrong). Add entries here as needed.
@@ -823,14 +824,14 @@ def build_html(repos: list[dict], title: str, per_page: int) -> str:
 
     blocks_json = json.dumps(blocks, indent=2).replace("<", "\\u003c")
     safe_title = html.escape(title)
-    produced = datetime.now(timezone.utc)
+    produced = datetime.now(ZoneInfo("America/Chicago"))
     replacements = {
         "__TITLE__": safe_title,
         "__TITLE_JSON__": json.dumps(title).replace("<", "\\u003c"),
         "__PER_PAGE__": str(per_page),
         "__BLOCKS_JSON__": blocks_json,
         "__PRODUCED_ISO__": produced.isoformat(timespec="seconds"),
-        "__PRODUCED_AT__": produced.strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "__PRODUCED_AT__": produced.strftime("%Y-%m-%d %H:%M:%S %Z"),
     }
 
     return re.sub(
