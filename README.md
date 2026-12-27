@@ -1,28 +1,76 @@
 # GRIP — GitHub Repository Inventory and Posters
 
-GRIP inventories GitHub repositories and their locally discoverable products,
-and produces editable, printable posters of acronym-named apps. It uses
-Python's standard library; no pip packages or Azure services are required.
+GRIP inventories local repositories and their locally discoverable products,
+and produces editable, printable posters of acronym-named apps. The command-line
+tools use Python's standard library. The optional desktop interface uses Flet;
+no Azure services are required.
 
 ## Requirements
 
 - Python 3.10 or newer.
-- Git for scanning local clones.
-- [GitHub CLI](https://cli.github.com/) authenticated with `gh auth login`
-  for remote repository inventories and descriptions, not the product inventory.
+- Git for the local product inventory.
 - A modern browser for editing and printing the standalone HTML poster.
+- For the desktop interface, install the Flet dependencies as shown below.
 
-## Produce a New Poster
+## Desktop Interface
+
+Install the GUI dependencies once, then start the app:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-gui.txt
+./run.sh
+```
+
+The interface provides a folder chooser, local scan directory, inventory and poster output
+paths, poster title, and blocks per page. Generate the inventory alone, or
+generate a poster and open it normally or in the side-by-side viewer. Both
+poster actions refresh the product inventory first. Use **Save settings** to
+store the fields in `~/GRIP-data/settings.json`; errors and help are shown in the app.
+**View inventory** opens the selected Markdown report inside GRIP and is enabled
+when that report exists.
+The status and log show each project as the inventory scan runs.
+Edit [HELP.md](HELP.md) to change the in-app Help; close and reopen Help to
+reload it. The packaged app in this project's `dist` folder reads that same
+file. A standalone copy outside the project uses its bundled Help.
+The side-by-side viewer and Desktop shortcut require macOS.
+The desktop header displays the GRIP logo from `assets/grip-icon.png`.
+On macOS, `./run.sh` opens the packaged app when `dist/GRIP.app` exists;
+otherwise it runs the source GUI, which uses Flet's Dock icon.
+
+## macOS App
+
+The packaged app has its own GRIP Dock icon and works without a separate Python
+installation. Open it with:
+
+```sh
+open dist/GRIP.app
+```
+
+In the packaged app, default reports and relative paths are under `~/GRIP-data`.
+Previously saved settings are still used. To build on macOS:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-macos-build.txt
+.venv/bin/python build-macos.py
+```
+
+The build is ad-hoc signed for local use, not notarized for distribution.
+It refuses to overwrite an existing `dist/GRIP.app`; move the old app elsewhere
+before rebuilding. The separate CLI commands remain available.
+
+## Produce a New Poster from the Command Line
 
 For a poster of local acronym-named repositories only, run:
 
 ```sh
-./run.sh
+./run.sh poster
 ```
 
 This writes `GitHub-Local-Apps-Poster.html` next to the script and opens it.
-It scans `~/GitHub` and does not require a GitHub inventory; local README files
-are used for descriptions when available.
+It scans `~/GitHub`, uses local README files for descriptions, and does not
+contact GitHub or require an account or inventory.
 
 To generate the poster and open a responsive side-by-side browser view with a
 shortcut on the macOS Desktop, run:
@@ -34,29 +82,6 @@ shortcut on the macOS Desktop, run:
 The Desktop shortcut is named `GRIP-Poster-Reference.html`. The viewer is saved
 beside the source poster as `GitHub-Local-Apps-Poster-Side-by-Side.html`. To make
 the viewer for an already-generated poster, run `./display-poster-side-by-side.py`.
-
-To include repositories from a fresh GitHub inventory, run:
-
-```sh
-git clone https://github.com/DigitalGrinnell/GRIP.git ~/GitHub/GRIP
-git clone https://github.com/DigitalGrinnell/GRIP.git ~/GitHub/GRIP
-cd ~/GitHub/GRIP
-python3 github_repo_inventory.py DigitalGrinnell
-python3 generate-github-local-apps-poster.py \
-  --scan-dir ~/GitHub \
-  --inventory DigitalGrinnell-Repository-Inventory.md \
-  --output GitHub-Local-Apps-Poster.html
-open GitHub-Local-Apps-Poster.html
-```
-
-`Digital-Grinnell` is the GitHub user or organization name passed as the inventory
-script's required owner argument; that command adds repositories owned by it.
-
-The inventory command writes Markdown and landscape print-ready HTML ordered
-by most recent push. The poster merges acronym-named local clones with the
-Markdown inventory, preferring local README expansions and repository descriptions.
-An existing inventory is optional; use `--inventory ""` for local clones only.
-Local clones without an accessible GitHub description use their README instead.
 
 Drag poster blocks to rearrange them, click text to edit, remove unwanted blocks,
 then select **Save Order**. Browser-local edits and ordering are not written back
@@ -81,14 +106,24 @@ Fonts scale to fit the pages. Review print preview after edits.
 
 Each script supports `--help`. The scripts were moved from the parent GitHub
 workspace into GRIP; filenames remain unchanged for compatibility.
-The poster generator's default scan directory remains `~/GitHub`; inventory and
-output paths are relative to the current working directory.
+The separate owner and authenticated-account inventory tools access GitHub and
+require an authenticated [GitHub CLI](https://cli.github.com/); they are not
+used by `./run.sh`.
+The poster generator's default scan directory remains `~/GitHub`; its output
+path is relative to the current working directory.
 Report and poster timestamps use America/Chicago time, including daylight saving
 time (CST or CDT).
 
+## Versioning
+
+The root [VERSION.md](VERSION.md) is GRIP's single source of truth for its
+version. Run `./run.sh --version` to display it. New posters and local product
+inventories record the version used to generate them. Unlike BIND's file, this
+file is named `VERSION.md`.
+
 ## Local Product Inventory
 
-Every `./run.sh` and `./run.sh desktop` run refreshes
+Every `./run.sh poster` and `./run.sh desktop` run refreshes
 `GitHub-Product-Inventory.md` next to the script. Run `./run.sh inventory` to
 refresh just that report without opening a browser. The generator also accepts
 `--scan-dir` and `--output`.
@@ -122,18 +157,16 @@ app: "Example Desktop App"
 Use the same `app` name in projects that produce the same app. The generated
 report is local and ignored by Git.
 
+For acronym-named Git repositories included in the poster, `app` supplies the
+full name; if absent, `display_name` is used instead. A distinct `display_name`,
+valid `homepage`, and the homepage's `status` appear below the description.
+Without a declared name, the poster uses the README as before. Previously saved
+browser edits override regenerated text; **Reset Layout** discards those edits.
+
 ## Public Examples and Private Reports
 
-[The sample poster](examples/Sample-Poster.html) is generated solely from
-[synthetic repository metadata](examples/Sample-Inventory.md):
-
-```sh
-python3 generate-github-local-apps-poster.py \
-  --scan-dir examples \
-  --inventory examples/Sample-Inventory.md \
-  --output examples/Sample-Poster.html \
-  --title "GRIP Sample Apps"
-```
+[The sample poster](examples/Sample-Poster.html) contains only
+[synthetic repository metadata](examples/Sample-Inventory.md).
 
 The original `GitHub-Local-Apps-Poster.html` remains local and is ignored by Git.
 Generated inventories and posters are ignored by default because they may include
@@ -147,9 +180,10 @@ No automatic publication or deployment is configured.
 python3 -m unittest discover -s tests -v
 ```
 
+With the GUI dependencies installed, run `.venv/bin/python -m unittest discover -s tests -v`
+to include the GUI tests.
+
 ## Resources
 
 - [GRIP Source](https://github.com/DigitalGrinnell/GRIP)
 - [Production Instructions](https://github.com/DigitalGrinnell/GRIP#produce-a-new-poster)
-- [Digital-Grinnell Repositories](https://github.com/Digital-Grinnell?tab=repositories)
-- [GitHub CLI Authentication](https://cli.github.com/manual/gh_auth_login)

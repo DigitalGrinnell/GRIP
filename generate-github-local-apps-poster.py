@@ -4,11 +4,9 @@
 
 Scans a directory of local git clones (default: ~/GitHub) for repositories
 whose names are all-caps acronyms (e.g. SHOW, GEMS, DART). For each one it
-gathers the full name and description, preferring the repo's README.md (where
-the expansion is validated against the acronym's initials), supplemented by
-the GitHub repository description fetched via `gh`. A Markdown inventory
-produced by GitHub-Repository-Inventory.py is merged in when present, adding
-acronym repos that have no local clone. It then writes an HTML poster where
+gathers the full name and description from the repo's README.md (where
+the expansion is validated against the acronym's initials). It then writes an
+HTML poster where
 each app appears in its own full-width block:
 
     Full Name        (smaller font, on top)
@@ -24,7 +22,7 @@ Screen-only instructions explain how to regenerate the poster.
 
 Usage:
     python3 generate-github-local-apps-poster.py
-    python3 generate-github-local-apps-poster.py --inventory other-inventory.md --output poster.html
+    python3 generate-github-local-apps-poster.py --output poster.html
 """
 
 from __future__ import annotations
@@ -33,12 +31,13 @@ import argparse
 import html
 import json
 import re
-import shutil
-import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from generate_product_inventory import read, setting, website_url
+from grip_version import get_version
 
 # Manual overrides for acronym -> full name, used when the description does not
 # contain the expansion (or gets it wrong). Add entries here as needed.
@@ -46,9 +45,6 @@ FULL_NAME_OVERRIDES: dict[str, str] = {
     # "CABB": "Clear Alma Bib Bindings",
 }
 
-ROW_RE = re.compile(
-    r"^\|\s*\d+\s*\|\s*\[(?P<name>[^\]]+)\]\((?P<url>[^)]+)\)\s*\|"
-)
 ACRONYM_RE = re.compile(r"^[A-Z]{2,10}$")
 
 # Lowercase connector words that may appear (unabbreviated) inside an expansion,
@@ -73,18 +69,12 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Build a printable poster of acronym repos from local git clones."
     )
+    parser.add_argument("--version", action="version", version=f"GRIP v{get_version()}")
     parser.add_argument(
         "--scan-dir",
         default="~/GitHub",
         help="Directory of local git clones to scan for acronym repos "
         "(default: ~/GitHub)",
-    )
-    parser.add_argument(
-        "--inventory",
-        default="DigitalGrinnell-Repository-Inventory.md",
-        help="Optional inventory Markdown file (from GitHub-Repository-Inventory.py) "
-        "whose acronym repos are merged in when the file exists; pass an empty "
-        "string to disable",
     )
     parser.add_argument(
         "--output",
@@ -104,32 +94,6 @@ def parse_args() -> argparse.Namespace:
         "(default: 5)",
     )
     return parser.parse_args()
-
-
-def parse_inventory(path: Path) -> list[dict]:
-    """Return [{name, url, description}] for every acronym repo, deduped by name."""
-    repos: list[dict] = []
-    seen: set[str] = set()
-
-    for line in path.read_text(encoding="utf-8").splitlines():
-        match = ROW_RE.match(line)
-        if not match:
-            continue
-        name = match.group("name").strip()
-        if not ACRONYM_RE.match(name) or name in seen:
-            continue
-        seen.add(name)
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        description = cells[-1] if len(cells) >= 10 else ""
-        repos.append(
-            {
-                "name": name,
-                "url": match.group("url").strip(),
-                "description": description,
-            }
-        )
-
-    return repos
 
 
 def _acrostic(words: list[str], acronym: str) -> str:
@@ -236,31 +200,6 @@ def trim_description(acronym: str, full_name: str, description: str) -> str:
     return description
 
 
-def github_slug(remote_url: str) -> str:
-    """Return "owner/repo" from an https or ssh GitHub remote URL, or ""."""
-    match = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(?:\.git)?/?$", remote_url)
-    return f"{match.group(1)}/{match.group(2)}" if match else ""
-
-
-def github_description(slug: str) -> str:
-    """Fetch the repository description from the GitHub API via `gh`, or ""."""
-    if not slug or not shutil.which("gh"):
-        return ""
-    try:
-        result = subprocess.run(
-            ["gh", "api", f"repos/{slug}", "--jq", ".description"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    if result.returncode != 0:
-        return ""
-    description = result.stdout.strip()
-    return "" if description == "null" else description
-
-
 def readme_excerpt(repo_dir: Path, max_lines: int = 60) -> str:
     """Return the first lines of the repo's README, or ""."""
     for candidate in ("README.md", "README.markdown", "README.txt", "README"):
@@ -297,54 +236,45 @@ def first_paragraph(readme_text: str) -> str:
     return " ".join(paragraph)
 
 
-def scan_local_repos(scan_dir: Path, seen: set[str]) -> list[dict]:
-    """Find local acronym-named git clones not already in the inventory."""
+def scan_local_repos(scan_dir: Path) -> list[dict]:
+    """Find local acronym-named git clones."""
     repos: list[dict] = []
     for entry in sorted(scan_dir.iterdir()):
         name = entry.name
         if (
             not entry.is_dir()
             or not ACRONYM_RE.match(name)
-            or name in seen
             or not (entry / ".git").exists()
         ):
             continue
 
-        remote = ""
-        try:
-            result = subprocess.run(
-                ["git", "-C", str(entry), "config", "--get", "remote.origin.url"],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            remote = result.stdout.strip()
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-
-        slug = github_slug(remote)
         readme = readme_excerpt(entry)
-        description = github_description(slug) or first_paragraph(readme)
+        metadata = read(entry, ".grip.yml")
 
         repos.append(
             {
                 "name": name,
-                "url": f"https://github.com/{slug}" if slug else "",
-                "description": description,
+                "description": first_paragraph(readme),
                 "readme": readme,
+                "display_name": setting(metadata, "display_name"),
+                "app": setting(metadata, "app"),
+                "homepage": website_url(setting(metadata, "homepage")),
+                "status": setting(metadata, "status"),
             }
         )
     return repos
 
 
 def resolve_full_name(repo: dict) -> str:
-    """Extract the expansion, preferring the README over the description.
+    """Prefer a declared name, then extract the expansion from the README.
 
     README-sourced candidates must pass acrostic validation (their initials
     must spell the acronym) because a README can be stale or copied from
     another project; the curated description is trusted as-is.
     """
     acronym = repo["name"]
+    if declared := repo.get("app") or repo.get("display_name"):
+        return declared
     if acronym in FULL_NAME_OVERRIDES:
         return FULL_NAME_OVERRIDES[acronym]
 
@@ -498,9 +428,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     letter-spacing: 0.04em;
     margin: calc(0.02in * var(--scale)) 0;
   }
-  .block .description {
+  .block .description, .block .metadata {
     font-size: calc(8pt * var(--scale));
     line-height: 1.3;
+    overflow-wrap: anywhere;
   }
 
   .block [contenteditable] {
@@ -560,29 +491,21 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
 <aside class="screen-only" aria-label="GRIP Production Instructions">
   <strong><a href="https://github.com/DigitalGrinnell/GRIP">GRIP</a>
-  <strong><a href="https://github.com/DigitalGrinnell/GRIP">GRIP</a>
   &mdash; GitHub Repository Inventory and Posters</strong>
-  <p>For a poster of local clones only, run <code>./run.sh</code>.</p>
-  <p>To include repositories from a GitHub owner, run these commands:</p>
-  <pre><code>python3 github_repo_inventory.py Digital-Grinnell
-python3 generate-github-local-apps-poster.py --scan-dir ~/GitHub --inventory Digital-Grinnell-Repository-Inventory.md --output GitHub-Local-Apps-Poster.html
-open GitHub-Local-Apps-Poster.html</code></pre>
-  <p><code>Digital-Grinnell</code> is the GitHub user or organization whose repositories
-  are added to the inventory; it is the required owner argument to the first command.
-  That inventory step requires an authenticated GitHub CLI (<code>gh auth login</code>).
-  Edit text, drag blocks, and save order before printing on US Letter paper at 100%
+  <p>Run <code>./run.sh</code> from the GRIP directory to open the desktop app,
+  or <code>./run.sh poster</code> to regenerate this poster from local repositories
+  in <code>~/GitHub</code>. No GitHub account or network connection is required.</p>
+  <p>Edit text, drag blocks, and save order before printing on US Letter paper at 100%
   scale with browser headers/footers disabled and background graphics enabled.
   Browser edits stay in local storage, not in this file. Review reports before sharing.</p>
-  <a href="https://github.com/DigitalGrinnell/GRIP#produce-a-new-poster">Full Instructions and Resources</a>
   <a href="https://github.com/DigitalGrinnell/GRIP#produce-a-new-poster">Full Instructions and Resources</a>
 </aside>
 
 <template id="production-footer-template">
   <footer class="production-footer">
-    <div>GRIP &mdash; GitHub Repository Inventory and Posters &middot;
+    <div>GRIP v__GRIP_VERSION__ &mdash; GitHub Repository Inventory and Posters &middot;
     <a href="https://github.com/DigitalGrinnell/GRIP">github.com/DigitalGrinnell/GRIP</a></div>
     <div><a href="https://github.com/DigitalGrinnell/GRIP#produce-a-new-poster">Instructions and Resources: GRIP README</a>
-    &middot; <a href="https://github.com/Digital-Grinnell?tab=repositories">Digital-Grinnell Repositories</a>
     &middot; Produced: <time datetime="__PRODUCED_ISO__">__PRODUCED_AT__</time></div>
   </footer>
 </template>
@@ -648,10 +571,14 @@ function render() {
       <div class="fullname" contenteditable="true" spellcheck="false"></div>
       <div class="acronym" contenteditable="true" spellcheck="false"></div>
       <div class="description" contenteditable="true" spellcheck="false"></div>
+      <div class="metadata" contenteditable="true" spellcheck="false"></div>
     `;
     el.querySelector(".fullname").textContent = texts.fullName ?? b.fullName;
     el.querySelector(".acronym").textContent = texts.acronym ?? b.acronym;
     el.querySelector(".description").textContent = texts.description ?? b.description;
+    const metadata = el.querySelector(".metadata");
+    metadata.textContent = texts.metadata ?? b.metadata ?? "";
+    metadata.hidden = !metadata.textContent;
     blockEls[b.id] = el;
   });
 
@@ -725,14 +652,14 @@ function saveOrder() {
   setTimeout(() => { button.textContent = "Save Order"; }, 1500);
 }
 
-function persistText(blockEl) {
+function persistText(blockEl, field) {
   const state = loadState();
   state.texts = state.texts || {};
-  state.texts[blockEl.dataset.id] = {
-    fullName: blockEl.querySelector(".fullname").textContent,
-    acronym: blockEl.querySelector(".acronym").textContent,
-    description: blockEl.querySelector(".description").textContent,
-  };
+  const keys = {fullname: "fullName", acronym: "acronym", description: "description", metadata: "metadata"};
+  const key = keys[field.className];
+  if (!key) return;
+  state.texts[blockEl.dataset.id] = state.texts[blockEl.dataset.id] || {};
+  state.texts[blockEl.dataset.id][key] = field.textContent;
   saveState(state);
 }
 
@@ -792,7 +719,7 @@ sheetsEl.addEventListener("click", (ev) => {
 sheetsEl.addEventListener("focusout", (ev) => {
   if (!ev.target.isContentEditable) return;
   const block = ev.target.closest(".block");
-  if (block) persistText(block);
+  if (block) persistText(block, ev.target);
   fitScale(); // edits can change heights
 });
 
@@ -812,12 +739,20 @@ def build_html(repos: list[dict], title: str, per_page: int) -> str:
     for index, repo in enumerate(repos):
         full_name = resolve_full_name(repo)
         description = trim_description(repo["name"], full_name, repo["description"])
+        metadata = []
+        if repo.get("display_name") and repo["display_name"] != full_name:
+            metadata.append(f'Name: {repo["display_name"]}')
+        if repo.get("homepage"):
+            metadata.append(repo["homepage"])
+            if repo.get("status"):
+                metadata.append(f'Status: {repo["status"]}')
         blocks.append(
             {
                 "id": repo["name"],
                 "acronym": repo["name"],
                 "fullName": full_name or "(full name?)",
                 "description": description or "(no description)",
+                "metadata": " | ".join(metadata),
                 "color": BLOCK_COLORS[index % len(BLOCK_COLORS)],
             }
         )
@@ -830,6 +765,7 @@ def build_html(repos: list[dict], title: str, per_page: int) -> str:
         "__TITLE_JSON__": json.dumps(title).replace("<", "\\u003c"),
         "__PER_PAGE__": str(per_page),
         "__BLOCKS_JSON__": blocks_json,
+        "__GRIP_VERSION__": html.escape(get_version()),
         "__PRODUCED_ISO__": produced.isoformat(timespec="seconds"),
         "__PRODUCED_AT__": produced.strftime("%Y-%m-%d %H:%M:%S %Z"),
     }
@@ -852,19 +788,7 @@ def main() -> int:
         print(f"ERROR: scan directory not found: {scan_dir}", file=sys.stderr)
         return 1
 
-    repos = scan_local_repos(scan_dir, set())
-    local_names = {repo["name"] for repo in repos}
-
-    if args.inventory:
-        inventory_path = Path(args.inventory).expanduser()
-        if inventory_path.exists():
-            repos.extend(
-                repo
-                for repo in parse_inventory(inventory_path)
-                if repo["name"] not in local_names
-            )
-        else:
-            print(f"Note: inventory file not found, skipping: {inventory_path}")
+    repos = scan_local_repos(scan_dir)
 
     if not repos:
         print("ERROR: no acronym repositories found.", file=sys.stderr)
@@ -876,8 +800,7 @@ def main() -> int:
     print(f"Found {len(repos)} acronym repos:")
     for repo in repos:
         full = resolve_full_name(repo) or "(full name not found)"
-        source = "local" if repo["name"] in local_names else "inventory"
-        print(f"  {repo['name']:<10} [{source:<9}] {full}")
+        print(f"  {repo['name']:<10} [local    ] {full}")
     print(f"\nWrote poster: {output_path.resolve()}")
     return 0
 

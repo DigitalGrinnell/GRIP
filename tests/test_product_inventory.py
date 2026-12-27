@@ -139,6 +139,20 @@ class ProductInventoryTests(unittest.TestCase):
         self.assertIn("https://current.example.org/ | Deployment documented in README", latest)
         self.assertNotIn("no deployment URL found", latest)
 
+    def test_cli_progress_reports_each_project_before_completion(self):
+        self.write(self.workspace / "Project" / "README.md", "Project notes")
+        self.write(self.archive / "Older" / "README.md", "Archived notes")
+        output = self.workspace / "inventory.md"
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "generate_product_inventory.py"),
+             "--scan-dir", str(self.workspace), "--output", str(output), "--progress"],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertEqual(result.stdout.splitlines(), [
+            "Scanning: Project", "Scanning: .out-of-the-way/Older",
+            f"Wrote 2 workspace entries to {output}",
+        ])
+
     def test_deployment_docs_beat_stale_cnames_and_exclude_referenced_sites(self):
         site = self.workspace / "NewSite"
         self.write(site / "site/static/CNAME", "old.example.org")
@@ -155,7 +169,7 @@ class ProductInventoryTests(unittest.TestCase):
         home = self.workspace / "home"
         script_dir = self.workspace / "scripts"
         script_dir.mkdir()
-        for script in ("run.sh", "generate_product_inventory.py"):
+        for script in ("run.sh", "generate_product_inventory.py", "grip_version.py", "VERSION.md"):
             shutil.copyfile(ROOT / script, script_dir / script)
         for script in ("generate-github-local-apps-poster.py", "display-poster-side-by-side.py"):
             self.write(script_dir / script, "")
@@ -165,11 +179,68 @@ class ProductInventoryTests(unittest.TestCase):
         env = dict(os.environ, HOME=str(home), PATH=f"{script_dir}{os.pathsep}{os.environ['PATH']}")
         output = script_dir / inventory.OUTPUT
 
-        for index, args in enumerate(([], ["desktop"], ["inventory"])):
+        for index, args in enumerate((["poster"], ["desktop"], ["inventory"])):
             self.write(home / f"GitHub/Project-{index}/.grip.yml", f"app: Tool-{index}\n")
             subprocess.run(["bash", str(script_dir / "run.sh"), *args], env=env,
                            check=True, capture_output=True)
             self.assertIn(f"| Project-{index} | App | Tool-{index} |", output.read_text())
+
+    def test_launcher_defaults_to_gui(self):
+        script_dir = self.workspace / "scripts"
+        script_dir.mkdir()
+        shutil.copyfile(ROOT / "run.sh", script_dir / "run.sh")
+        python = script_dir / ".venv/bin/python"
+        self.write(python, '#!/bin/sh\nprintf "%s\\n" "$1"\n')
+        python.chmod(0o755)
+        result = subprocess.run(["bash", str(script_dir / "run.sh")],
+                                check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.strip(), str(script_dir / "grip_gui.py"))
+
+    def test_launcher_uses_built_app_when_available(self):
+        script_dir = self.workspace / "scripts"
+        script_dir.mkdir()
+        shutil.copyfile(ROOT / "run.sh", script_dir / "run.sh")
+        (script_dir / "dist/GRIP.app").mkdir(parents=True)
+        opener = script_dir / "open"
+        self.write(opener, '#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        opener.chmod(0o755)
+        env = dict(os.environ, PATH=f"{script_dir}{os.pathsep}{os.environ['PATH']}")
+        result = subprocess.run(["bash", str(script_dir / "run.sh")], env=env,
+                                check=True, capture_output=True, text=True)
+        self.assertEqual(result.stdout.splitlines(), ["-n", "-W", str(script_dir / "dist/GRIP.app")])
+
+    def test_version_file_drives_commands_and_generated_reports(self):
+        scripts = self.workspace / "scripts"
+        scripts.mkdir()
+        for name in ("run.sh", "grip_version.py", "generate_product_inventory.py",
+                     "generate-github-local-apps-poster.py", "display-poster-side-by-side.py"):
+            shutil.copyfile(ROOT / name, scripts / name)
+        self.write(scripts / "VERSION.md", "2.4\n")
+        for command in (
+            ["bash", str(scripts / "run.sh"), "--version"],
+            *([sys.executable, str(scripts / name), "--version"] for name in (
+                "generate_product_inventory.py", "generate-github-local-apps-poster.py",
+                "display-poster-side-by-side.py",
+            )),
+        ):
+            result = subprocess.run(command, check=True, capture_output=True, text=True)
+            self.assertEqual(result.stdout.strip(), "GRIP v2.4")
+
+        repo = self.workspace / "repos" / "TEST"
+        (repo / ".git").mkdir(parents=True)
+        self.write(repo / "README.md", "# TEST\n\nA local test.\n")
+        product_output = self.workspace / "inventory.md"
+        poster_output = self.workspace / "poster.html"
+        for script, output in (
+            ("generate_product_inventory.py", product_output),
+            ("generate-github-local-apps-poster.py", poster_output),
+        ):
+            subprocess.run(
+                [sys.executable, str(scripts / script), "--scan-dir", str(repo.parent),
+                 "--output", str(output)],
+                check=True, capture_output=True, text=True,
+            )
+            self.assertIn("GRIP v2.4", output.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

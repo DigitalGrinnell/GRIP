@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from grip_version import get_version
+
 
 VIEWER_STYLE = """
   html, body { height: 100%; overflow: hidden; }
@@ -83,6 +85,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Create a side-by-side desktop view of a generated poster."
     )
+    parser.add_argument("--version", action="version", version=f"GRIP v{get_version()}")
     parser.add_argument(
         "poster",
         nargs="?",

@@ -12,8 +12,11 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
+
+from grip_version import get_version
 
 
 ARCHIVE = ".out-of-the-way"
@@ -311,7 +314,7 @@ def inspect(root: Path, path: str) -> Project:
     return project
 
 
-def scan(root: Path) -> list[Project]:
+def scan(root: Path, on_progress: Callable[[str], None] | None = None) -> list[Project]:
     projects = []
     for directory in (root, root / ARCHIVE):
         if directory.is_symlink() or not directory.is_dir():
@@ -319,7 +322,10 @@ def scan(root: Path) -> list[Project]:
         for entry in sorted(directory.iterdir(), key=lambda path: path.name.casefold()):
             if entry.name.startswith(".") or (not entry.is_symlink() and not entry.is_dir()):
                 continue
-            projects.append(inspect(entry, entry.relative_to(root).as_posix()))
+            relative = entry.relative_to(root).as_posix()
+            if on_progress is not None:
+                on_progress(relative)
+            projects.append(inspect(entry, relative))
     return projects
 
 
@@ -350,7 +356,7 @@ def render(projects: list[Project]) -> str:
             labels.setdefault(key, project.repo)
 
     lines = [
-        "# GitHub Product Inventory", "", f"Generated: {now} · {len(projects)} workspace entries", "",
+        "# GitHub Product Inventory", "", f"Generated: {now} · {len(projects)} workspace entries · GRIP v{cell(get_version())}", "",
         "Website evidence is local: a configured or documented URL is not proof that the site is live "
         "or that this checkout deploys it. No URLs were contacted.",
         "Updates use the local Git HEAD committer date (not push time or uncommitted edits), "
@@ -396,12 +402,15 @@ def render(projects: list[Project]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", action="version", version=f"GRIP v{get_version()}")
     parser.add_argument("--scan-dir", type=Path, default=Path.home() / "GitHub")
     parser.add_argument("-o", "--output", type=Path, default=Path(__file__).with_name(OUTPUT))
+    parser.add_argument("--progress", action="store_true", help="Print each project as it is scanned")
     args = parser.parse_args()
     if not args.scan_dir.is_dir():
         parser.error(f"Scan directory does not exist: {args.scan_dir}")
-    projects = scan(args.scan_dir)
+    on_progress = (lambda path: print(f"Scanning: {path}", flush=True)) if args.progress else None
+    projects = scan(args.scan_dir, on_progress=on_progress)
     args.output.write_text(render(projects), encoding="utf-8")
     print(f"Wrote {len(projects)} workspace entries to {args.output}")
     return 0
