@@ -17,8 +17,8 @@ from typing import Callable
 import flet as ft
 
 from generate_product_inventory import (
-    ARCHIVE, EDITABLE_FIELDS, METADATA_FILE, editable_project_path, read_inventory_root, read_project_fields,
-    read_metadata_sources, save_metadata_field,
+    ARCHIVE, EDITABLE_FIELDS, METADATA_FILE, PURPOSES, editable_project_path, read_inventory_root, read_project_fields,
+    read_metadata_sources, save_metadata_fields,
 )
 from grip_version import get_version
 
@@ -262,7 +262,8 @@ def app(page: ft.Page) -> None:
 
         project_list = ft.ListView(expand=True, spacing=4)
         search = ft.TextField(label="Filter projects", color="#000000")
-        controls: dict[str, dict[str, ft.TextField]] = {}
+        controls: dict[str, dict[str, ft.TextField | ft.Dropdown]] = {}
+        selections: dict[str, dict[str, ft.Checkbox]] = {}
         baselines: dict[str, dict[str, str]] = {}
         tiles: dict[str, ft.ListTile] = {}
         records = {project["Project"]: project for project in projects}
@@ -288,7 +289,7 @@ def app(page: ft.Page) -> None:
                     text.color = color
                     text.tooltip = source
 
-        def color_field(project_name: str, label: str, field: ft.TextField) -> None:
+        def color_field(project_name: str, label: str, field: ft.TextField | ft.Dropdown) -> None:
             declared = sources.get(project_name, {})
             if (project_name, label) in saved_fields:
                 field.color = SAVED_RED
@@ -363,47 +364,64 @@ def app(page: ft.Page) -> None:
             project = records[project_name]
             if project_name not in controls:
                 controls[project_name] = {}
+                selections[project_name] = {}
                 baselines[project_name] = {}
                 for label in EDITABLE_FIELDS:
                     value = project[label]
-                    field = ft.TextField(
-                        value=value, expand=True,
-                        multiline=label == "Description",
-                        min_lines=4 if label == "Description" else None,
-                        max_lines=8 if label == "Description" else None,
-                        input_filter=ft.InputFilter(r"[\r\n]", allow=False, replacement_string=" ")
-                        if label == "Description" else None,
-                    )
+                    field: ft.TextField | ft.Dropdown
+                    if label == "Purpose":
+                        field = ft.Dropdown(
+                            value=value, expand=True,
+                            options=[ft.dropdown.Option("", text="Unspecified")] + [
+                                ft.dropdown.Option(purpose) for purpose in PURPOSES
+                            ],
+                        )
+                    else:
+                        field = ft.TextField(
+                            value=value, expand=True,
+                            multiline=label == "Description",
+                            min_lines=4 if label == "Description" else None,
+                            max_lines=8 if label == "Description" else None,
+                        )
                     color_field(project_name, label, field)
 
-                    def on_change(_event: ft.ControlEvent, label=label, field=field) -> None:
-                        previous = (field.color, field.tooltip)
-                        color_field(project_name, label, field)
-                        if previous != (field.color, field.tooltip):
-                            page.update()
-
-                    field.on_change = on_change
                     controls[project_name][label] = field
+                    selections[project_name][label] = ft.Checkbox(
+                        label="Save", value=False, tooltip=f"Include {label} in Save selected",
+                    )
                     baselines[project_name][label] = value
 
-            editor_status = ft.Text("Save each field separately to update the inventory.", selectable=True)
+            editor_status = ft.Text(
+                "Edited fields are checked automatically. Save selected refreshes the inventory once.",
+                selectable=True,
+            )
             legend = ft.Text("Blue: from GRIP.yml  |  Red: saved this session", selectable=True)
             form = ft.ListView(expand=True, spacing=16)
             saving = False
 
-            async def save_field(label: str, value: str) -> None:
+            def update_save_button(_event: ft.ControlEvent | None = None) -> None:
+                save_button.disabled = saving or not any(box.value for box in selections[project_name].values())
+                page.update()
+
+            async def save_selected(selected: dict[str, str]) -> None:
                 nonlocal saving
-                saved_field = False
+                saved = False
                 try:
                     if read_inventory_root(report_path).resolve() != scan_root:
                         raise ValueError("Inventory scan directory changed; reopen the editor.")
-                    await asyncio.to_thread(save_metadata_field, scan_root, project_name, EDITABLE_FIELDS[label], value)
-                    saved_field = True
-                    saved_fields.add((project_name, label))
-                    color_field(project_name, label, controls[project_name][label])
+                    await asyncio.to_thread(
+                        save_metadata_fields, scan_root, project_name,
+                        {EDITABLE_FIELDS[label]: value for label, value in selected.items()},
+                    )
+                    saved = True
+                    for label, value in selected.items():
+                        controls[project_name][label].value = value
+                        saved_fields.add((project_name, label))
+                        color_field(project_name, label, controls[project_name][label])
+                        baselines[project_name][label] = value
+                        selections[project_name][label].value = False
                     color_project(project_name)
-                    baselines[project_name][label] = value
-                    editor_status.value = f"Saved {label}; refreshing inventory..."
+                    editor_status.value = f"Saved {len(selected)} selected fields; refreshing inventory..."
                     page.update()
                     await asyncio.to_thread(run_commands, commands, False, "")
                     refreshed = read_project_fields(report_path)
@@ -436,39 +454,61 @@ def app(page: ft.Page) -> None:
                                 field.value = records[name][field_label]
                                 baselines[name][field_label] = field.value or ""
                             color_field(name, field_label, field)
-                    editor_status.value = f"Saved {label}; inventory refreshed."
+                    editor_status.value = f"Saved {len(selected)} selected fields; inventory refreshed."
                 except (OSError, RuntimeError, UnicodeError, ValueError) as error:
-                    prefix = "Saved, but inventory refresh failed" if saved_field else "Could not save"
+                    prefix = "Saved, but inventory refresh failed" if saved else "Could not save"
                     editor_status.value = f"{prefix}: {error}"
                 finally:
                     saving = False
                     form.disabled = False
                     back.disabled = False
                     close.disabled = False
-                    page.update()
+                    update_save_button()
 
-            def make_save(label: str, field: ft.TextField):
-                def click(_event: ft.ControlEvent) -> None:
-                    nonlocal saving
-                    if saving:
-                        return
-                    saving = True
-                    form.disabled = True
-                    back.disabled = True
-                    close.disabled = True
-                    editor_status.value = f"Saving {label} and refreshing inventory..."
+            def save_click(_event: ft.ControlEvent) -> None:
+                nonlocal saving
+                if saving:
+                    return
+                selected = {
+                    label: controls[project_name][label].value or ""
+                    for label, box in selections[project_name].items() if box.value
+                }
+                if not selected:
+                    editor_status.value = "Check at least one field to save."
                     page.update()
-                    page.run_task(save_field, label, field.value or "")
-                return click
+                    return
+                if "Description" in selected:
+                    selected["Description"] = (
+                        selected["Description"].replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+                    )
+                saving = True
+                form.disabled = True
+                back.disabled = True
+                close.disabled = True
+                save_button.disabled = True
+                editor_status.value = f"Saving {len(selected)} selected fields and refreshing inventory once..."
+                page.update()
+                page.run_task(save_selected, selected)
+
+            save_button = ft.OutlinedButton(
+                "Save selected", on_click=save_click, style=BUTTON_STYLE,
+                disabled=not any(box.value for box in selections[project_name].values()),
+            )
 
             for label, field in controls[project_name].items():
+                checkbox = selections[project_name][label]
+
+                def on_change(_event: ft.ControlEvent, label=label, field=field, checkbox=checkbox) -> None:
+                    checkbox.value = (field.value or "") != baselines[project_name][label]
+                    color_field(project_name, label, field)
+                    update_save_button()
+
+                field.on_change = on_change
+                checkbox.on_change = update_save_button
                 form.controls.append(ft.Column([
                     ft.Text(label, color=FOREST_GREEN),
                     ft.Row([
-                        field, ft.OutlinedButton(
-                            "Save", width=90, tooltip=f"Save {label}",
-                            on_click=make_save(label, field), style=BUTTON_STYLE,
-                        ),
+                        field, checkbox,
                     ], vertical_alignment=ft.CrossAxisAlignment.START),
                 ], spacing=4))
             dialog_title.value = f"Edit metadata: {project_name}"
@@ -477,7 +517,7 @@ def app(page: ft.Page) -> None:
             ], expand=True)
             back = ft.TextButton("Back to projects", on_click=show_projects)
             close = ft.TextButton("Close", on_click=close_editor)
-            action_row.controls = [back, close]
+            action_row.controls = [back, close, save_button]
             page.update()
 
         for project in projects:

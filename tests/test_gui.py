@@ -276,7 +276,7 @@ class GuiTests(unittest.TestCase):
         inventory_field.on_change(None)
         self.assertTrue(view_button.disabled)
 
-    def test_metadata_editor_saves_each_field_and_refreshes_inventory(self):
+    def test_metadata_editor_saves_checked_fields_and_refreshes_inventory_once(self):
         page = MagicMock()
         grip_gui.run_commands(grip_gui.build_commands(self.values, "inventory"), False, "")
         with patch.object(grip_gui, "load_settings", return_value=self.values):
@@ -291,19 +291,43 @@ class GuiTests(unittest.TestCase):
         dialog = page.open.call_args.args[0]
         message, legend, form = dialog.content.content.controls
         self.assertIn("TEST", dialog.title.value)
-        self.assertEqual(len(form.controls), 5)
-        name_field, save_name = form.controls[0].controls[1].controls
-        banner_field, save_banner = form.controls[1].controls[1].controls
+        self.assertEqual(len(form.controls), 6)
+        save = dialog.actions[0].controls[2]
+        self.assertTrue(save.disabled)
+        name_field, select_name = form.controls[0].controls[1].controls
+        banner_field, select_banner = form.controls[1].controls[1].controls
         description_field = form.controls[2].controls[1].controls[0]
         self.assertTrue(description_field.multiline)
         self.assertGreaterEqual(description_field.min_lines, 4)
-        self.assertFalse(description_field.input_filter.allow)
+        self.assertIsNone(description_field.input_filter)
         self.assertEqual(form.controls[2].controls[0].value, "Description")
         name_field.value = 'A "quoted" name'
+        name_field.on_change(None)
         banner_field.value = "UNSAVED"
-        save_name.on_click(None)
+        banner_field.on_change(None)
+        self.assertTrue(select_name.value)
+        self.assertTrue(select_banner.value)
+        select_banner.value = False
+        select_banner.on_change(None)
+        for index, value in (
+            (2, "A long description that wraps in the editor. " * 12),
+            (3, "https://gallery.example.org/"),
+            (4, "active"),
+        ):
+            field = form.controls[index].controls[1].controls[0]
+            field.value = value
+            field.on_change(None)
+        self.assertFalse(save.disabled)
+        save.on_click(None)
         task, *args = page.run_task.call_args.args
-        asyncio.run(task(*args))
+        page.run_task.reset_mock()
+        save.on_click(None)
+        page.run_task.assert_not_called()
+        self.assertTrue(form.disabled)
+        self.assertTrue(all(button.disabled for button in dialog.actions[0].controls))
+        with patch.object(grip_gui, "run_commands", wraps=grip_gui.run_commands) as refresh:
+            asyncio.run(task(*args))
+        refresh.assert_called_once()
         config = (self.scan / "TEST" / "GRIP.yml").read_text(encoding="utf-8")
         self.assertIn('display_name: "A \\"quoted\\" name"', config)
         self.assertNotIn("banner:", config)
@@ -311,23 +335,112 @@ class GuiTests(unittest.TestCase):
         self.assertIn("inventory refreshed", message.value)
         self.assertIn('A "quoted" name', (self.root / "inventory.md").read_text(encoding="utf-8"))
         self.assertEqual(projects.controls[0].subtitle.value, 'A "quoted" name')
-        save_banner.on_click(None)
+        self.assertFalse(form.disabled)
+        self.assertTrue(save.disabled)
+        self.assertFalse(any(row.controls[1].controls[1].value for row in form.controls))
+        for index, key in ((2, "description"), (3, "homepage"), (4, "status")):
+            value = form.controls[index].controls[1].controls[0].value
+            saved_value = "A long description that wraps in the editor. " * 12 if index == 2 else value
+            self.assertIn(f'{key}: "{saved_value}"', config)
+            self.assertIn(value, (self.root / "inventory.md").read_text())
+        select_banner.value = True
+        select_banner.on_change(None)
+        save.on_click(None)
         task, *args = page.run_task.call_args.args
         asyncio.run(task(*args))
         self.assertIn('banner: "UNSAVED"', (self.scan / "TEST" / "GRIP.yml").read_text())
         self.assertIn("| UNSAVED |", (self.root / "inventory.md").read_text())
-        for index, value, key in (
-            (2, "A long description that wraps in the editor. " * 12, "description"),
-            (3, "https://gallery.example.org/", "homepage"),
-            (4, "active", "status"),
-        ):
-            field, button = form.controls[index].controls[1].controls
-            field.value = value
-            button.on_click(None)
+        dialog._build_add_commands()
+
+    def test_description_edits_save_line_breaks_as_spaces_and_preserve_unchecked_drafts(self):
+        page = MagicMock()
+        grip_gui.run_commands(grip_gui.build_commands(self.values, "inventory"), False, "")
+        with patch.object(grip_gui, "load_settings", return_value=self.values):
+            grip_gui.app(page)
+        page.add.call_args.args[0].controls[6].controls[-2].on_click(None)
+        dialog = page.open.call_args.args[0]
+        dialog.content.content.controls[1].controls[0].on_click(None)
+        message, _, form = dialog.content.content.controls
+        description, checkbox = form.controls[2].controls[1].controls
+        name, _ = form.controls[0].controls[1].controls
+        description.value = "First line\r\nSecond line\nThird\rFourth"
+        description.on_change(None)
+        self.assertTrue(checkbox.value)
+        checkbox.value = False
+        checkbox.on_change(None)
+        name.value = "Selected name"
+        name.on_change(None)
+        dialog.actions[0].controls[2].on_click(None)
+        task, *args = page.run_task.call_args.args
+        asyncio.run(task(*args))
+        self.assertEqual(description.value, "First line\r\nSecond line\nThird\rFourth")
+        self.assertNotIn("description:", (self.scan / "TEST" / "GRIP.yml").read_text())
+
+        checkbox.value = True
+        checkbox.on_change(None)
+        dialog.actions[0].controls[2].on_click(None)
+        task, *args = page.run_task.call_args.args
+        asyncio.run(task(*args))
+        self.assertIn("inventory refreshed", message.value)
+        self.assertEqual(description.value, "First line Second line Third Fourth")
+        self.assertIn('description: "First line Second line Third Fourth"',
+                      (self.scan / "TEST" / "GRIP.yml").read_text())
+        self.assertFalse(checkbox.value)
+        dialog.actions[0].controls[1].on_click(None)
+        page.close.assert_called_once_with(dialog)
+
+    def test_description_remains_editable_after_save_validation_failure(self):
+        page = MagicMock()
+        grip_gui.run_commands(grip_gui.build_commands(self.values, "inventory"), False, "")
+        with patch.object(grip_gui, "load_settings", return_value=self.values):
+            grip_gui.app(page)
+        page.add.call_args.args[0].controls[6].controls[-2].on_click(None)
+        dialog = page.open.call_args.args[0]
+        dialog.content.content.controls[1].controls[0].on_click(None)
+        message, _, form = dialog.content.content.controls
+        description, checkbox = form.controls[2].controls[1].controls
+        homepage, _ = form.controls[3].controls[1].controls
+        description.value = "Draft\nwith two lines"
+        description.on_change(None)
+        homepage.value = "not a URL"
+        homepage.on_change(None)
+        dialog.actions[0].controls[2].on_click(None)
+        task, *args = page.run_task.call_args.args
+        asyncio.run(task(*args))
+        self.assertIn("Could not save", message.value)
+        self.assertEqual(description.value, "Draft\nwith two lines")
+        self.assertTrue(checkbox.value)
+        self.assertFalse(form.disabled)
+
+    def test_metadata_editor_selects_saves_and_clears_controlled_purpose(self):
+        project = self.scan / "TEST"
+        (project / "GRIP.yml").write_text('purpose: "app"\n', encoding="utf-8")
+        grip_gui.run_commands(grip_gui.build_commands(self.values, "inventory"), False, "")
+        page = MagicMock()
+        with patch.object(grip_gui, "load_settings", return_value=self.values):
+            grip_gui.app(page)
+        page.add.call_args.args[0].controls[6].controls[-2].on_click(None)
+        dialog = page.open.call_args.args[0]
+        dialog.content.content.controls[1].controls[0].on_click(None)
+        form = dialog.content.content.controls[2]
+        purpose, checkbox = form.controls[5].controls[1].controls
+        self.assertIsInstance(purpose, grip_gui.ft.Dropdown)
+        self.assertEqual([option.key for option in purpose.options], ["", "app", "r&d", "website", "hybrid"])
+        self.assertEqual(purpose.value, "app")
+        self.assertEqual(purpose.color, grip_gui.DECLARED_BLUE)
+        for value in ("r&d", ""):
+            purpose.value = value
+            purpose.on_change(None)
+            self.assertTrue(checkbox.value)
+            save = dialog.actions[0].controls[2]
+            self.assertFalse(save.disabled)
+            save.on_click(None)
             task, *args = page.run_task.call_args.args
             asyncio.run(task(*args))
-            self.assertIn(f'{key}: "{value}"', (self.scan / "TEST" / "GRIP.yml").read_text())
-            self.assertIn(value, (self.root / "inventory.md").read_text())
+            self.assertIn(f'purpose: "{value}"', (project / "GRIP.yml").read_text())
+            self.assertEqual(grip_gui.read_project_fields(self.root / "inventory.md")[0]["Purpose"], value)
+            self.assertEqual(purpose.color, grip_gui.SAVED_RED)
+            self.assertFalse(checkbox.value)
         dialog._build_add_commands()
 
     def test_metadata_editor_reports_refresh_failure_after_saving(self):
@@ -341,9 +454,10 @@ class GuiTests(unittest.TestCase):
         projects.controls[0].on_click(None)
         dialog = page.open.call_args.args[0]
         message, legend, form = dialog.content.content.controls
-        field, button = form.controls[0].controls[1].controls
+        field, checkbox = form.controls[0].controls[1].controls
         field.value = "Saved Name"
-        button.on_click(None)
+        field.on_change(None)
+        dialog.actions[0].controls[2].on_click(None)
         task, *args = page.run_task.call_args.args
         with patch.object(grip_gui, "run_commands", side_effect=RuntimeError("refresh failed")):
             asyncio.run(task(*args))
@@ -352,6 +466,8 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(field.color, grip_gui.SAVED_RED)
         self.assertEqual(projects.controls[0].title.color, grip_gui.SAVED_RED)
         self.assertFalse(form.disabled)
+        self.assertFalse(checkbox.value)
+        self.assertTrue(dialog.actions[0].controls[2].disabled)
 
     def test_project_list_colors_track_location_metadata_and_saved_session(self):
         (self.scan / "TEST" / "GRIP.yml").write_text("", encoding="utf-8")
@@ -384,9 +500,10 @@ class GuiTests(unittest.TestCase):
         search.on_change(None)
         self.assertEqual(projects.controls, [archived_tile])
         archived_tile.on_click(None)
-        field, save = dialog.content.content.controls[2].controls[0].controls[1].controls
+        field, checkbox = dialog.content.content.controls[2].controls[0].controls[1].controls
         field.value = "Saved archived name"
-        save.on_click(None)
+        field.on_change(None)
+        dialog.actions[0].controls[2].on_click(None)
         task, *args = page.run_task.call_args.args
         asyncio.run(task(*args))
         self.assertEqual(archived_tile.title.color, grip_gui.SAVED_RED)
@@ -400,15 +517,19 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(tiles[".out-of-the-way/DECLARED"].title.color, grip_gui.ARCHIVED_GRAY)
         tiles["PLAIN"].on_click(None)
         form = reopened.content.content.controls[2]
-        homepage, save_homepage = form.controls[3].controls[1].controls
+        homepage, select_homepage = form.controls[3].controls[1].controls
         homepage.value = "not a URL"
-        save_homepage.on_click(None)
+        homepage.on_change(None)
+        reopened.actions[0].controls[2].on_click(None)
         task, *args = page.run_task.call_args.args
         asyncio.run(task(*args))
         self.assertEqual(tiles["PLAIN"].title.color, "#000000")
-        name, save_name = form.controls[0].controls[1].controls
+        name, select_name = form.controls[0].controls[1].controls
         name.value = "New name"
-        save_name.on_click(None)
+        name.on_change(None)
+        select_homepage.value = False
+        select_homepage.on_change(None)
+        reopened.actions[0].controls[2].on_click(None)
         task, *args = page.run_task.call_args.args
         asyncio.run(task(*args))
         self.assertEqual(tiles["PLAIN"].title.color, grip_gui.SAVED_RED)
@@ -439,6 +560,7 @@ class GuiTests(unittest.TestCase):
         fields = [row.controls[1].controls[0] for row in form.controls]
         self.assertEqual([field.color for field in fields], [
             grip_gui.DECLARED_BLUE, "#000000", "#000000", "#000000", grip_gui.DECLARED_BLUE,
+            "#000000",
         ])
         fields[0].value = "Changed but unsaved"
         fields[0].on_change(None)
@@ -447,7 +569,8 @@ class GuiTests(unittest.TestCase):
         fields[0].on_change(None)
         self.assertEqual(fields[0].color, grip_gui.DECLARED_BLUE)
         fields[1].value = "CUSTOM"
-        form.controls[1].controls[1].controls[1].on_click(None)
+        fields[1].on_change(None)
+        dialog.actions[0].controls[2].on_click(None)
         task, *args = page.run_task.call_args.args
         asyncio.run(task(*args))
         self.assertEqual(fields[1].color, grip_gui.SAVED_RED)
@@ -477,13 +600,23 @@ class GuiTests(unittest.TestCase):
         dialog.content.content.controls[1].controls[0].on_click(None)
         message, _, form = dialog.content.content.controls
         self.assertEqual(form.controls[0].controls[1].controls[0].color, "#000000")
-        homepage, save = form.controls[3].controls[1].controls
+        homepage, checkbox = form.controls[3].controls[1].controls
         homepage.value = "not a URL"
-        save.on_click(None)
+        homepage.on_change(None)
+        name = form.controls[0].controls[1].controls[0]
+        name.value = "Should not be saved"
+        name.on_change(None)
+        dialog.actions[0].controls[2].on_click(None)
         task, *args = page.run_task.call_args.args
-        asyncio.run(task(*args))
+        with patch.object(grip_gui, "run_commands") as refresh:
+            asyncio.run(task(*args))
+        refresh.assert_not_called()
         self.assertIn("Could not save", message.value)
         self.assertEqual(homepage.color, "#000000")
+        self.assertEqual(name.color, "#000000")
+        self.assertEqual((project / "GRIP.yml").read_text(), 'display_name: "Declared"\n')
+        self.assertTrue(checkbox.value)
+        self.assertFalse(dialog.actions[0].controls[2].disabled)
 
     def test_metadata_selection_filter_and_preserves_unsaved_drafts(self):
         other = self.scan / "OTHER"
@@ -507,7 +640,9 @@ class GuiTests(unittest.TestCase):
         dialog = page.open.call_args.args[0]
         _, _, form = dialog.content.content.controls
         name_field = form.controls[0].controls[1].controls[0]
+        original_name = name_field.value
         name_field.value = "Unsaved draft"
+        name_field.on_change(None)
         dialog.actions[0].controls[0].on_click(None)
         self.assertEqual(selector.title.value, "Choose a project")
         self.assertIn(dialog, page.overlay)
@@ -520,6 +655,14 @@ class GuiTests(unittest.TestCase):
         self.assertIs(reopened, selector)
         self.assertEqual(reopened.content.content.controls[2].controls[0].controls[1].controls[0].value,
                          "Unsaved draft")
+        self.assertTrue(reopened.content.content.controls[2].controls[0].controls[1].controls[1].value)
+        self.assertFalse(reopened.actions[0].controls[2].disabled)
+        name_field.value = original_name
+        name_field.on_change(None)
+        self.assertTrue(reopened.actions[0].controls[2].disabled)
+        name_field.value = "Unsaved draft"
+        name_field.on_change(None)
+        self.assertFalse(reopened.actions[0].controls[2].disabled)
         reopened.actions[0].controls[1].on_click(None)
         self.assertEqual(reopened.title.value, "Discard unsaved edits?")
         self.assertIs(reopened.title, title)
@@ -580,13 +723,13 @@ class GuiTests(unittest.TestCase):
             projects.controls[0].on_click(None)
             self.assertEqual((dialog.title.uid, dialog.content.uid, dialog.actions[0].uid),
                              (title_id, content_id, actions_id))
-            field, button = dialog.content.content.controls[2].controls[0].controls[1].controls
+            field, checkbox = dialog.content.content.controls[2].controls[0].controls[1].controls
             self.assertEqual(field.color, grip_gui.DECLARED_BLUE)
             field.value = "Saved name"
             field.on_change(None)
             self.assertEqual(field.color, "#000000")
             sent.clear()
-            button.on_click(None)
+            dialog.actions[0].controls[2].on_click(None)
             task, *args = page.run_task.call_args.args
             asyncio.run(task(*args))
             self.assertEqual(field.color, grip_gui.SAVED_RED)
@@ -697,7 +840,8 @@ class GuiTests(unittest.TestCase):
         executable = Path(os.environ["GRIP_PACKAGED_APP"]).resolve()
         (self.scan / "TEST" / "GRIP.yml").write_text(
             'display_name: "Test Application"\nbanner: "CUSTOM"\n'
-            'homepage: "https://test.example.org/"\nstatus: "active"\n', encoding="utf-8"
+            'homepage: "https://test.example.org/"\nstatus: "active"\npurpose: "hybrid"\n',
+            encoding="utf-8",
         )
         (self.scan / "TEST" / "main.py").write_text("import flet\n", encoding="utf-8")
         home = self.root / "home"
@@ -718,6 +862,7 @@ class GuiTests(unittest.TestCase):
         self.assertIn("Created viewer:", output)
         self.assertTrue((self.root / "inventory.md").is_file())
         inventory = (self.root / "inventory.md").read_text()
+        self.assertEqual(grip_gui.read_project_fields(self.root / "inventory.md")[0]["Purpose"], "hybrid")
         poster = (self.root / "poster.html").read_text()
         self.assertIn("Local test description", poster)
         for value in ("Test Application", "CUSTOM", "https://test.example.org/", "active"):

@@ -155,7 +155,8 @@ class PosterTests(unittest.TestCase):
             (repo / "GRIP.yml").write_text(
                 'display_name: "Gallery Tool"\nbanner: "CUSTOM"\n'
                 'description: "Declared | description & detail"\n'
-                'homepage: "https://gallery.example.org/path?private=ignored"\nstatus: "active"\n',
+                'homepage: "https://gallery.example.org/path?private=ignored"\nstatus: "active"\n'
+                'purpose: "hybrid"\n',
                 encoding="utf-8",
             )
             (repo / "main.py").write_text('import flet\nAPP_TITLE = "Wrong title"\n', encoding="utf-8")
@@ -166,6 +167,7 @@ class PosterTests(unittest.TestCase):
             report.write_text(inventory.render(inventory.scan(folder)), encoding="utf-8")
             repos = inventory.read_poster_fields(report)
             self.assertEqual([repo["Project"] for repo in repos], ["TEST"])
+            self.assertEqual(repos[0]["Purpose"], "hybrid")
             output = poster.build_html(repos, "Example", 5)
             match = re.search(r"const BLOCKS = (\[.*?\]);", output, re.S)
             assert match is not None

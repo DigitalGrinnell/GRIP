@@ -30,9 +30,13 @@ store the fields in `~/GRIP-data/settings.json`; errors and help are shown in th
 **View inventory** opens the selected Markdown report inside GRIP and is enabled
 when that report exists.
 **Edit metadata** opens a filterable project list from that report. Select a
-project to open its form, then use the button beside a field to save just that
-field to its `GRIP.yml`; GRIP creates the file when needed and refreshes the
-inventory. Other unsaved field edits remain available when switching projects.
+project to open its form. Edited fields are checked automatically; uncheck any
+you want to leave unsaved, then use **Save selected** to write the checked fields
+together to its `GRIP.yml`. The Purpose dropdown offers `app`, `r&d`, `website`,
+and `hybrid`, plus Unspecified to clear it. GRIP creates the file when needed and refreshes the
+entire inventory once per group, rather than once per field. The editor remains
+disabled during this scan. If any selected field is invalid, none are written.
+Unsaved field edits and checkmarks remain available when switching projects.
 Clearing a field restores its normal inventory fallback. Regenerate older
 inventories before editing; the report must belong to the selected scan
 directory. Symbolic-link projects are not editable.
@@ -169,6 +173,7 @@ banner: "EXAMPLE"
 description: "A short project description."
 homepage: "https://project.example.org/"
 status: "active"
+purpose: "hybrid"
 ```
 
 `display_name` is the project full name and names detected products; `banner`
@@ -177,6 +182,12 @@ are filled from local evidence where available. GRIP detects whether an app
 exists from repository files; neither `display_name` nor `banner` declares an
 app. The former `app` setting is no longer recognized and must be migrated.
 The generated report is local and ignored by Git.
+
+`purpose` optionally classifies a project as exactly `app`, `r&d`, `website`, or
+`hybrid`. Other nonempty values are rejected when scanning or saving. Missing or
+empty values mean unspecified; purpose is not inferred and does not change product
+detection, poster eligibility, or poster text. It appears in the inventory's
+**Purpose** column and is editable in the GUI.
 
 The inventory's **Project metadata** table is the source for poster blocks.
 The GUI and launcher refresh the inventory before producing a poster. When

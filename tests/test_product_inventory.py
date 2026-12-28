@@ -281,6 +281,59 @@ class ProductInventoryTests(unittest.TestCase):
         self.assertEqual(result.display_name, "Site Name")
         self.assertEqual(result.products, [])
 
+    def test_purpose_vocabulary_round_trips_through_metadata_and_inventory(self):
+        project = self.workspace / "TEST"
+        project.mkdir()
+        report = self.workspace / "inventory.md"
+        for purpose in ("app", "r&d", "website", "hybrid", ""):
+            with self.subTest(purpose=purpose):
+                inventory.save_metadata_field(self.workspace, "TEST", "purpose", purpose)
+                result = inventory.inspect(project, "TEST")
+                self.assertEqual(result.purpose, purpose)
+                self.assertEqual(result.products, [])
+                report.write_text(inventory.render([result], self.workspace), encoding="utf-8")
+                self.assertEqual(inventory.read_project_fields(report)[0]["Purpose"], purpose)
+                self.assertEqual(inventory.read_metadata_sources(report).get("TEST", {}).get("Purpose", ""),
+                                 purpose)
+                if purpose == "r&d":
+                    self.assertIn("| r&amp;d |", report.read_text())
+
+    def test_invalid_purpose_is_rejected_when_reading_and_saving(self):
+        project = self.workspace / "TEST"
+        config = project / "GRIP.yml"
+        for purpose in ("other", "App", "research", "app, website"):
+            with self.subTest(purpose=purpose):
+                original = f'purpose: "{purpose}"\n'
+                self.write(config, original)
+                with self.assertRaisesRegex(ValueError, "[Pp]urpose"):
+                    inventory.inspect(project, "TEST")
+                with self.assertRaisesRegex(ValueError, "[Pp]urpose"):
+                    inventory.save_metadata_fields(
+                        self.workspace, "TEST", {"display_name": "Unsaved", "purpose": purpose},
+                    )
+                self.assertEqual(config.read_text(), original)
+        report = self.workspace / "inventory.md"
+        report.write_text(inventory.render([
+            inventory.Project("TEST", purpose="app"),
+        ]).replace("| app |", "| other |"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "[Pp]urpose"):
+            inventory.read_project_fields(report)
+
+    def test_inventory_without_purpose_column_remains_readable(self):
+        report = self.workspace / "inventory.md"
+        report.write_text(
+            "## Project metadata\n\n"
+            "| Project | Display name | Banner | Description | Homepage | Status | Poster |\n"
+            "| --- | --- | --- | --- | --- | --- | --- |\n"
+            "| TEST | Test | TEST | Description |  | active | Yes |\n\n"
+            "## Shared products and checkouts\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(inventory.read_poster_fields(report)[0], {
+            "Project": "TEST", "Display name": "Test", "Banner": "TEST", "Description": "Description",
+            "Homepage": "", "Status": "active", "Purpose": "", "Poster": "Yes",
+        })
+
     def test_report_records_only_effective_declared_metadata_sources(self):
         project = self.workspace / "TEST--APP"
         self.write(project / "GRIP.yml",
@@ -317,6 +370,34 @@ class ProductInventoryTests(unittest.TestCase):
         inventory.save_metadata_field(self.workspace, "TEST", "banner", "TEST")
         self.assertEqual((project / "GRIP.yml").read_bytes(),
                          b'display_name: "New" # note\r\ncustom: value\r\nbanner: "TEST"\r\n')
+
+    def test_metadata_batch_save_writes_together_and_preserves_unselected_content(self):
+        project = self.workspace / "TEST"
+        self.write(project / "GRIP.yml",
+                   '# Existing comment\ndisplay_name: "Old" # Keep this\ncustom: value\n')
+        inventory.save_metadata_fields(self.workspace, "TEST", {
+            "display_name": 'A "quoted" name', "banner": "NEW", "description": "",
+        })
+        self.assertEqual((project / "GRIP.yml").read_text(),
+                         '# Existing comment\ndisplay_name: "A \\"quoted\\" name" # Keep this\n'
+                         'custom: value\nbanner: "NEW"\ndescription: ""\n')
+
+    def test_metadata_batch_save_does_not_write_any_fields_on_error(self):
+        project = self.workspace / "TEST"
+        original = 'display_name: "Old"\nbanner: one\nbanner: two\n'
+        self.write(project / "GRIP.yml", original)
+        for invalid in (
+            {"homepage": "not a URL"}, {"banner": "NEW"}, {"description": "multiple\nlines"},
+            {"unsupported": "value"},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                inventory.save_metadata_fields(self.workspace, "TEST", {"display_name": "New", **invalid})
+            self.assertEqual((project / "GRIP.yml").read_text(), original)
+        (project / "GRIP.yml").unlink()
+        with self.assertRaises(ValueError):
+            inventory.save_metadata_fields(self.workspace, "TEST",
+                                           {"banner": "NEW", "homepage": "not a URL"})
+        self.assertFalse((project / "GRIP.yml").exists())
 
     def test_metadata_save_rejects_unsafe_paths_and_invalid_values(self):
         project = self.workspace / "TEST"

@@ -1,3 +1,4 @@
 display_name: "GitHub Repository Inventory and Posters"
 banner: "GRIP"
+purpose: "app"
 description: "GRIP inventories local repositories and their locally discoverable products, and produces editable, printable posters of acronym-named apps. The command-line tools use Python's standard library. The optional desktop interface uses Flet; no Azure services are required."

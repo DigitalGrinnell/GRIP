@@ -20,9 +20,10 @@ inventory is reported as an error. Edits to the inventory's metadata table are
 used by the poster, but will be overwritten by the next inventory refresh.
 
 In the desktop app, **Edit metadata** shows a filterable project list from the
-report. Selecting a project opens its form. Each field's Save button writes
-that field to the project's `GRIP.yml` and refreshes the inventory; unsaved
-edits remain available while switching projects. Saving an empty field
+report. Selecting a project opens its form. Edited fields are checked
+automatically; **Save selected** writes the checked fields together to the
+project's `GRIP.yml` and refreshes the inventory once. Unsaved edits and checkmarks
+remain available while switching projects. Saving an empty field
 restores the fallback described below. The report records its scan root, which
 must match the selected folder; regenerate older reports before using the
 editor. Symlink projects are not editable.
@@ -52,7 +53,11 @@ description is shown as a placeholder.
 | **Description** | `description`; otherwise the first README prose paragraph within the first 60 lines, with a leading name expansion removed. | Text below the banner; `(no description)` if empty. |
 | **Homepage** | Valid `homepage`; otherwise the first detected website URL. A nonempty declared homepage overrides discovered website URLs. | URL below the description, when present. |
 | **Status** | `status`; otherwise empty. This is a label, not a live check. | `Status: ...` below the description when a homepage is present. |
+| **Purpose** | Optional `purpose`: exactly `app`, `r&d`, `website`, or `hybrid`; otherwise empty (unspecified). Invalid nonempty values are rejected when scanning or saving. The editor uses a dropdown with an Unspecified option for clearing. | Not displayed; does not affect poster eligibility or product detection. |
 | **Poster** | `Yes` for a non-symlink, immediate child directory with a 2-10 uppercase ASCII-letter name and a `.git` entry; otherwise `No`. | Only `Yes` rows become blocks. |
+
+Reports generated before Purpose was added remain readable; their purpose is
+unspecified until the inventory is regenerated from updated metadata.
 
 `display_name`, `banner`, and `description` are independent: a banner does not
 declare an app, and the full name is never relegated to a `Name:` line. The old
@@ -104,8 +109,8 @@ repository. **Reset Layout** removes those saved edits, deletions, and ordering.
 ## GRIP example
 
 The project's [`GRIP.yml`](GRIP.yml) declares `display_name: "GitHub
-Repository Inventory and Posters"` and `banner: "GRIP"`. The description is
-harvested from the [README](README.md), and the Flet app is detected from
+Repository Inventory and Posters"`, `banner: "GRIP"`, and `purpose: "app"`.
+The description is declared in that file, and the Flet app is detected from
 `grip_gui.py`.
 
 | Destination | Value |
@@ -113,5 +118,6 @@ harvested from the [README](README.md), and the Flet app is detected from
 | Inventory Project | `GRIP` |
 | Inventory Display name and detected App Product | `GitHub Repository Inventory and Posters` |
 | Inventory Banner | `GRIP` |
+| Inventory Purpose | `app` |
 | Poster heading | `GitHub Repository Inventory and Posters` |
 | Poster large text | `GRIP` |

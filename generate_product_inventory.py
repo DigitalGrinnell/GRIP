@@ -36,13 +36,15 @@ URL_PATTERN = r"""https?://[^\s<>"'`|)\]]+"""
 ACRONYM_RE = re.compile(r"^[A-Z]{2,10}$")
 CONNECTORS = {"and", "of", "for", "the", "a", "an", "in", "to", "with"}
 FULL_NAME_OVERRIDES: dict[str, str] = {}
-POSTER_FIELDS = ("Project", "Display name", "Banner", "Description", "Homepage", "Status", "Poster")
+PURPOSES = ("app", "r&d", "website", "hybrid")
+POSTER_FIELDS = ("Project", "Display name", "Banner", "Description", "Homepage", "Status", "Purpose", "Poster")
 EDITABLE_FIELDS = {
     "Display name": "display_name",
     "Banner": "banner",
     "Description": "description",
     "Homepage": "homepage",
     "Status": "status",
+    "Purpose": "purpose",
 }
 
 
@@ -77,6 +79,7 @@ class Project:
     description: str = ""
     homepage: str = ""
     status: str = ""
+    purpose: str = ""
     poster: bool = False
     declared_fields: set[str] = field(default_factory=set)
 
@@ -134,12 +137,26 @@ def editable_project_path(root: Path, relative: str) -> Path:
 
 
 def save_metadata_field(root: Path, relative: str, field_name: str, value: str) -> None:
-    if field_name not in EDITABLE_FIELDS.values():
-        raise ValueError(f"Unsupported metadata field: {field_name}")
-    if any(char in value for char in "\r\n\0"):
-        raise ValueError("Metadata values must be single-line text.")
-    if field_name == "homepage" and value and not website_url(value):
-        raise ValueError("Homepage must be a valid public HTTP(S) URL without credentials.")
+    save_metadata_fields(root, relative, {field_name: value})
+
+
+def validate_purpose(value: str) -> None:
+    if value and value not in PURPOSES:
+        raise ValueError(f"Invalid purpose {value!r}; choose {', '.join(PURPOSES)}, or leave empty.")
+
+
+def save_metadata_fields(root: Path, relative: str, values: dict[str, str]) -> None:
+    if not values:
+        raise ValueError("Choose at least one metadata field to save.")
+    for field_name, value in values.items():
+        if field_name not in EDITABLE_FIELDS.values():
+            raise ValueError(f"Unsupported metadata field: {field_name}")
+        if any(char in value for char in "\r\n\0"):
+            raise ValueError("Metadata values must be single-line text.")
+        if field_name == "homepage" and value and not website_url(value):
+            raise ValueError("Homepage must be a valid public HTTP(S) URL without credentials.")
+        if field_name == "purpose":
+            validate_purpose(value)
     project = editable_project_path(root, relative)
     target = project / METADATA_FILE
     if target.is_symlink():
@@ -156,28 +173,29 @@ def save_metadata_field(root: Path, relative: str, field_name: str, value: str) 
                 raise ValueError(f"Not a regular metadata file: {target}")
             content = file.read()
 
-    pattern = re.compile(rf"^{re.escape(field_name)}[ \t]*[:=][ \t]*(.*)$", re.I | re.M)
-    matches = list(pattern.finditer(content))
-    if len(matches) > 1:
-        raise ValueError(f"Duplicate {field_name} settings in {target}; resolve them before saving.")
-    encoded = json.dumps(value, ensure_ascii=False)
-    if matches:
-        match = matches[0]
-        old_value = match.group(1).removesuffix("\r")
-        if re.match(r"^[|>]", old_value.strip()):
-            raise ValueError(f"Cannot safely replace multiline {field_name} in {target}.")
-        if old_value.lstrip().startswith(("'", '"')):
-            comment = re.match(r"""^\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(\s+#.*)$""", old_value)
+    for field_name, value in values.items():
+        pattern = re.compile(rf"^{re.escape(field_name)}[ \t]*[:=][ \t]*(.*)$", re.I | re.M)
+        matches = list(pattern.finditer(content))
+        if len(matches) > 1:
+            raise ValueError(f"Duplicate {field_name} settings in {target}; resolve them before saving.")
+        encoded = json.dumps(value, ensure_ascii=False)
+        if matches:
+            match = matches[0]
+            old_value = match.group(1).removesuffix("\r")
+            if re.match(r"^[|>]", old_value.strip()):
+                raise ValueError(f"Cannot safely replace multiline {field_name} in {target}.")
+            if old_value.lstrip().startswith(("'", '"')):
+                comment = re.match(r"""^\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(\s+#.*)$""", old_value)
+            else:
+                comment = re.search(r"(\s+#.*)$", old_value)
+            suffix = comment.group(1) if comment else ""
+            replacement = f"{field_name}: {encoded}{suffix}" + ("\r" if match.group(0).endswith("\r") else "")
+            content = content[:match.start()] + replacement + content[match.end():]
         else:
-            comment = re.search(r"(\s+#.*)$", old_value)
-        suffix = comment.group(1) if comment else ""
-        replacement = f"{field_name}: {encoded}{suffix}" + ("\r" if match.group(0).endswith("\r") else "")
-        content = content[:match.start()] + replacement + content[match.end():]
-    else:
-        newline = "\r\n" if "\r\n" in content else "\n"
-        if content and not content.endswith("\n"):
-            content += newline
-        content += f"{field_name}: {encoded}{newline}"
+            newline = "\r\n" if "\r\n" in content else "\n"
+            if content and not content.endswith("\n"):
+                content += newline
+            content += f"{field_name}: {encoded}{newline}"
 
     if len(content.encode("utf-8")) > 131072:
         raise ValueError(f"{target} would exceed the inventory reader's 128 KiB limit.")
@@ -518,6 +536,8 @@ def inspect(root: Path, path: str) -> Project:
         root.name, project.display_name, first_paragraph(excerpt)
     )
     project.status = setting(metadata, "status")
+    project.purpose = setting(metadata, "purpose")
+    validate_purpose(project.purpose)
     project.poster = "/" not in path and bool(ACRONYM_RE.fullmatch(root.name)) and (root / ".git").exists()
     name = project.display_name or root.name
     sites = site_products(root, name, metadata, readme)
@@ -528,6 +548,7 @@ def inspect(root: Path, path: str) -> Project:
             ("Description", description),
             ("Homepage", website_url(declared_homepage) if declared_homepage else ""),
             ("Status", project.status),
+            ("Purpose", project.purpose),
         ) if declared
     }
     project.products = sites + app_products(root, name, project.display_name)
@@ -564,9 +585,12 @@ def read_project_fields(path: Path) -> list[dict[str, str]]:
     index = lines.index(heading) + 1
     while index < len(lines) and not lines[index].strip():
         index += 1
-    header = "| " + " | ".join(POSTER_FIELDS) + " |"
-    separator = "| " + " | ".join("---" for _ in POSTER_FIELDS) + " |"
-    if lines[index:index + 2] != [header, separator]:
+    for fields in (POSTER_FIELDS, tuple(field for field in POSTER_FIELDS if field != "Purpose")):
+        header = "| " + " | ".join(fields) + " |"
+        separator = "| " + " | ".join("---" for _ in fields) + " |"
+        if lines[index:index + 2] == [header, separator]:
+            break
+    else:
         raise ValueError(f"{path}: invalid project metadata table; regenerate the inventory")
 
     projects = []
@@ -594,9 +618,11 @@ def read_project_fields(path: Path) -> list[dict[str, str]]:
         if escaped:
             raise ValueError(f"{path}: malformed project metadata escape")
         cells.append(html.unescape(current.strip()))
-        if len(cells) != len(POSTER_FIELDS) or cells[-1] not in {"Yes", "No"}:
+        if len(cells) != len(fields) or cells[-1] not in {"Yes", "No"}:
             raise ValueError(f"{path}: invalid project metadata row")
-        project = dict(zip(POSTER_FIELDS, cells))
+        project = dict(zip(fields, cells))
+        project.setdefault("Purpose", "")
+        validate_purpose(project["Purpose"])
         if not project["Project"] or project["Project"] in seen:
             raise ValueError(f"{path}: missing or duplicate project in metadata")
         if project["Poster"] == "Yes" and not project["Banner"]:
@@ -685,6 +711,7 @@ def render(projects: list[Project], scan_root: Path | None = None) -> str:
         values = {
             "Display name": project.display_name, "Banner": project.banner,
             "Description": project.description, "Homepage": project.homepage, "Status": project.status,
+            "Purpose": project.purpose,
         }
         if project.declared_fields:
             sources[project.path] = {
@@ -695,7 +722,7 @@ def render(projects: list[Project], scan_root: Path | None = None) -> str:
     lines[4:4] = [f"<!-- GRIP metadata sources: {encoded_sources} -->", ""]
     for project in projects:
         values = (project.path, project.display_name, project.banner, project.description,
-                  project.homepage, project.status, "Yes" if project.poster else "No")
+                  project.homepage, project.status, project.purpose, "Yes" if project.poster else "No")
         lines.append("| " + " | ".join(cell(value) for value in values) + " |")
     lines.extend([
         "", "## Shared products and checkouts", "",
