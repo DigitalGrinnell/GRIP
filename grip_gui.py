@@ -16,6 +16,10 @@ from typing import Callable
 
 import flet as ft
 
+from generate_product_inventory import (
+    ARCHIVE, EDITABLE_FIELDS, METADATA_FILE, editable_project_path, read_inventory_root, read_project_fields,
+    read_metadata_sources, save_metadata_field,
+)
 from grip_version import get_version
 
 
@@ -23,6 +27,9 @@ ROOT = Path(__file__).resolve().parent
 ASSETS_DIR = ROOT / "assets"
 FOREST_GREEN = "#135731"
 LIGHT_GREEN = "#E8F2E3"
+DECLARED_BLUE = "#1565C0"
+ARCHIVED_GRAY = "#666666"
+SAVED_RED = "#C62828"
 BUTTON_STYLE = ft.ButtonStyle(
     bgcolor={ft.ControlState.DEFAULT: LIGHT_GREEN, ft.ControlState.DISABLED: "#E8ECE5"},
     color={ft.ControlState.DEFAULT: FOREST_GREEN, ft.ControlState.DISABLED: "#6F756C"},
@@ -115,7 +122,7 @@ def build_commands(values: dict[str, str], action: str) -> list[list[str]]:
         if per_page < 1:
             raise ValueError("Blocks per page must be a positive whole number.")
         commands.append(command("generate-github-local-apps-poster.py") + [
-            "--scan-dir", str(scan), "--output", str(poster),
+            "--inventory", str(inventory), "--output", str(poster),
             "--title", values["title"], "--per-page", str(per_page),
         ])
         if action == "viewer":
@@ -196,9 +203,11 @@ def app(page: ft.Page) -> None:
     def refresh_view_button() -> bool:
         previous_status = status.value
         disabled = busy or not report_available()
-        if view_button.disabled == disabled and status.value == previous_status:
+        if (view_button.disabled == disabled and edit_button.disabled == disabled
+                and status.value == previous_status):
             return False
         view_button.disabled = disabled
+        edit_button.disabled = disabled
         return True
 
     def inventory_changed(_event: ft.ControlEvent) -> None:
@@ -235,6 +244,269 @@ def app(page: ft.Page) -> None:
         page.open(dialog)
 
     view_button = ft.OutlinedButton("View inventory", disabled=True, on_click=view_inventory,
+                                    style=BUTTON_STYLE)
+    def edit_inventory(_event: ft.ControlEvent) -> None:
+        current = values()
+        try:
+            commands = build_commands(current, "inventory")
+            scan_root = resolve_path(current["scan_dir"])
+            report_path = resolve_path(current["inventory_output"])
+            if read_inventory_root(report_path).resolve() != scan_root:
+                raise ValueError("Inventory was generated for a different scan directory. Regenerate it first.")
+            projects = read_project_fields(report_path)
+            sources = read_metadata_sources(report_path)
+        except (OSError, RuntimeError, UnicodeError, ValueError) as error:
+            status.value = f"Could not edit inventory: {error}"
+            page.update()
+            return
+
+        project_list = ft.ListView(expand=True, spacing=4)
+        search = ft.TextField(label="Filter projects", color="#000000")
+        controls: dict[str, dict[str, ft.TextField]] = {}
+        baselines: dict[str, dict[str, str]] = {}
+        tiles: dict[str, ft.ListTile] = {}
+        records = {project["Project"]: project for project in projects}
+        saved_fields: set[tuple[str, str]] = set()
+        metadata_projects: set[str] = set()
+
+        def has_metadata(project_name: str) -> bool:
+            config = editable_project_path(scan_root, project_name) / METADATA_FILE
+            return not config.is_symlink() and config.is_file()
+
+        def color_project(project_name: str) -> None:
+            if any(name == project_name for name, _ in saved_fields):
+                color, source = SAVED_RED, "Saved this session"
+            elif project_name.startswith(f"{ARCHIVE}/"):
+                color, source = ARCHIVED_GRAY, "In .out-of-the-way"
+            elif project_name in metadata_projects:
+                color, source = DECLARED_BLUE, "Has GRIP.yml"
+            else:
+                color, source = "#000000", "No GRIP.yml"
+            tile = tiles[project_name]
+            for text in (tile.title, tile.subtitle):
+                if isinstance(text, ft.Text):
+                    text.color = color
+                    text.tooltip = source
+
+        def color_field(project_name: str, label: str, field: ft.TextField) -> None:
+            declared = sources.get(project_name, {})
+            if (project_name, label) in saved_fields:
+                field.color = SAVED_RED
+                field.tooltip = f"{label}: saved this session"
+            elif label in declared and declared[label] == (field.value or ""):
+                field.color = DECLARED_BLUE
+                field.tooltip = f"{label}: from GRIP.yml"
+            else:
+                field.color = "#000000"
+                field.tooltip = label
+
+        def filter_projects(_event: ft.ControlEvent) -> None:
+            query = (search.value or "").casefold().strip()
+            project_list.controls = [tile for name, tile in tiles.items() if query in name.casefold()]
+            page.update()
+
+        def close_editor(_event: ft.ControlEvent) -> None:
+            dirty = any(
+                (field.value or "") != baselines[name][label]
+                for name, fields in controls.items() for label, field in fields.items()
+            )
+            if not dirty:
+                page.close(dialog)
+                return
+
+            old_title = dialog_title.value
+            old_content, old_height = content_host.content, content_host.height
+            old_actions = list(action_row.controls)
+
+            def keep_editing(_event: ft.ControlEvent) -> None:
+                dialog_title.value = old_title
+                content_host.content, content_host.height = old_content, old_height
+                action_row.controls = old_actions
+                page.update()
+
+            dialog_title.value = "Discard unsaved edits?"
+            content_host.height = 120
+            content_host.content = ft.Text("Unsaved field changes will be lost.")
+            action_row.controls = [
+                ft.TextButton("Keep editing", on_click=keep_editing),
+                ft.TextButton("Discard", on_click=lambda _event: page.close(dialog)),
+            ]
+            page.update()
+
+        selector_content = ft.Column([
+            search, project_list,
+            ft.Text("Blue: has GRIP.yml  |  Gray: .out-of-the-way  |  Red: saved this session",
+                    selectable=True),
+        ], expand=True)
+
+        def show_projects(_event: ft.ControlEvent) -> None:
+            dialog_title.value = "Choose a project"
+            content_host.height = 550
+            content_host.content = selector_content
+            action_row.controls = [ft.TextButton("Close", on_click=close_editor)]
+            page.update()
+
+        def dialog_dismissed(_event: ft.ControlEvent) -> None:
+            # Flet must finish popping the modal route before its control is removed.
+            if dialog in page.overlay:
+                page.overlay.remove(dialog)
+                page.update()
+
+        dialog_title = ft.Text("Choose a project", color=FOREST_GREEN)
+        content_host = ft.Container(width=840, height=550, content=selector_content)
+        action_row = ft.Row([ft.TextButton("Close", on_click=close_editor)],
+                            alignment=ft.MainAxisAlignment.END)
+        dialog = ft.AlertDialog(modal=True, title=dialog_title, content=content_host,
+                                actions=[action_row], on_dismiss=dialog_dismissed)
+
+        def open_project(project_name: str) -> None:
+            project = records[project_name]
+            if project_name not in controls:
+                controls[project_name] = {}
+                baselines[project_name] = {}
+                for label in EDITABLE_FIELDS:
+                    value = project[label]
+                    field = ft.TextField(
+                        value=value, expand=True,
+                        multiline=label == "Description",
+                        min_lines=4 if label == "Description" else None,
+                        max_lines=8 if label == "Description" else None,
+                        input_filter=ft.InputFilter(r"[\r\n]", allow=False, replacement_string=" ")
+                        if label == "Description" else None,
+                    )
+                    color_field(project_name, label, field)
+
+                    def on_change(_event: ft.ControlEvent, label=label, field=field) -> None:
+                        previous = (field.color, field.tooltip)
+                        color_field(project_name, label, field)
+                        if previous != (field.color, field.tooltip):
+                            page.update()
+
+                    field.on_change = on_change
+                    controls[project_name][label] = field
+                    baselines[project_name][label] = value
+
+            editor_status = ft.Text("Save each field separately to update the inventory.", selectable=True)
+            legend = ft.Text("Blue: from GRIP.yml  |  Red: saved this session", selectable=True)
+            form = ft.ListView(expand=True, spacing=16)
+            saving = False
+
+            async def save_field(label: str, value: str) -> None:
+                nonlocal saving
+                saved_field = False
+                try:
+                    if read_inventory_root(report_path).resolve() != scan_root:
+                        raise ValueError("Inventory scan directory changed; reopen the editor.")
+                    await asyncio.to_thread(save_metadata_field, scan_root, project_name, EDITABLE_FIELDS[label], value)
+                    saved_field = True
+                    saved_fields.add((project_name, label))
+                    color_field(project_name, label, controls[project_name][label])
+                    color_project(project_name)
+                    baselines[project_name][label] = value
+                    editor_status.value = f"Saved {label}; refreshing inventory..."
+                    page.update()
+                    await asyncio.to_thread(run_commands, commands, False, "")
+                    refreshed = read_project_fields(report_path)
+                    refreshed_sources = read_metadata_sources(report_path)
+                    sources.clear()
+                    sources.update(refreshed_sources)
+                    records.clear()
+                    records.update({record["Project"]: record for record in refreshed})
+                    for name, tile in tiles.items():
+                        if name not in records:
+                            tile.disabled = True
+                            tile.subtitle = ft.Text("Project no longer appears in the inventory")
+                        elif not tile.disabled:
+                            full_name = records[name]["Display name"]
+                            tile.subtitle = ft.Text(full_name) if full_name else None
+                            try:
+                                if has_metadata(name):
+                                    metadata_projects.add(name)
+                                else:
+                                    metadata_projects.discard(name)
+                            except ValueError:
+                                tile.disabled = True
+                                tile.subtitle = ft.Text("Unavailable or symbolic link; not editable")
+                        color_project(name)
+                    for name, inputs in controls.items():
+                        if name not in records:
+                            continue
+                        for field_label, field in inputs.items():
+                            if field.value == baselines[name][field_label]:
+                                field.value = records[name][field_label]
+                                baselines[name][field_label] = field.value or ""
+                            color_field(name, field_label, field)
+                    editor_status.value = f"Saved {label}; inventory refreshed."
+                except (OSError, RuntimeError, UnicodeError, ValueError) as error:
+                    prefix = "Saved, but inventory refresh failed" if saved_field else "Could not save"
+                    editor_status.value = f"{prefix}: {error}"
+                finally:
+                    saving = False
+                    form.disabled = False
+                    back.disabled = False
+                    close.disabled = False
+                    page.update()
+
+            def make_save(label: str, field: ft.TextField):
+                def click(_event: ft.ControlEvent) -> None:
+                    nonlocal saving
+                    if saving:
+                        return
+                    saving = True
+                    form.disabled = True
+                    back.disabled = True
+                    close.disabled = True
+                    editor_status.value = f"Saving {label} and refreshing inventory..."
+                    page.update()
+                    page.run_task(save_field, label, field.value or "")
+                return click
+
+            for label, field in controls[project_name].items():
+                form.controls.append(ft.Column([
+                    ft.Text(label, color=FOREST_GREEN),
+                    ft.Row([
+                        field, ft.OutlinedButton(
+                            "Save", width=90, tooltip=f"Save {label}",
+                            on_click=make_save(label, field), style=BUTTON_STYLE,
+                        ),
+                    ], vertical_alignment=ft.CrossAxisAlignment.START),
+                ], spacing=4))
+            dialog_title.value = f"Edit metadata: {project_name}"
+            content_host.content = ft.Column([
+                editor_status, legend, form,
+            ], expand=True)
+            back = ft.TextButton("Back to projects", on_click=show_projects)
+            close = ft.TextButton("Close", on_click=close_editor)
+            action_row.controls = [back, close]
+            page.update()
+
+        for project in projects:
+            name = project["Project"]
+            try:
+                declared = has_metadata(name)
+            except ValueError:
+                tiles[name] = ft.ListTile(
+                    title=ft.Text(name), subtitle=ft.Text("Unavailable or symbolic link; not editable"),
+                    disabled=True,
+                )
+                color_project(name)
+                continue
+            except (OSError, RuntimeError) as error:
+                status.value = f"Could not check metadata for {name}: {error}"
+                page.update()
+                return
+            tiles[name] = ft.ListTile(
+                title=ft.Text(name), subtitle=ft.Text(project["Display name"]) if project["Display name"] else None,
+                on_click=lambda _event, name=name: open_project(name),
+            )
+            if declared:
+                metadata_projects.add(name)
+            color_project(name)
+        project_list.controls = list(tiles.values())
+        search.on_change = filter_projects
+        page.open(dialog)
+
+    edit_button = ft.OutlinedButton("Edit metadata", disabled=True, on_click=edit_inventory,
                                     style=BUTTON_STYLE)
     fields["inventory_output"].on_change = inventory_changed
 
@@ -360,7 +632,7 @@ def app(page: ft.Page) -> None:
         fields["inventory_output"],
         fields["poster_output"],
         ft.Row([fields["title"], fields["per_page"]]),
-        ft.Row([*buttons, view_button], wrap=True),
+        ft.Row([*buttons, edit_button, view_button], wrap=True),
         ft.Row([ft.OutlinedButton("Save settings", on_click=save_click, style=BUTTON_STYLE)]),
         ft.ExpansionTile(
             title=ft.Text("Help", color=FOREST_GREEN),

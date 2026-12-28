@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import generate_product_inventory as inventory
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "generate-github-local-apps-poster.py"
@@ -28,17 +30,11 @@ VIEWER_SPEC.loader.exec_module(poster_viewer)
 class PosterTests(unittest.TestCase):
     def test_acronym_expansions(self):
         self.assertEqual(
-            poster.resolve_full_name({
-                "name": "DEMO",
-                "description": "DEMO - Digital Exhibit Metadata Organizer.",
-            }),
+            inventory.extract_full_name("DEMO", "DEMO - Digital Exhibit Metadata Organizer."),
             "Digital Exhibit Metadata Organizer",
         )
         self.assertEqual(
-            poster.extract_full_name(
-                "GRIP", "# GRIP — GitHub Repository Inventory and Posters",
-                anchored=False, validate=True,
-            ),
+            inventory.extract_full_name("GRIP", "# GRIP — GitHub Repository Inventory and Posters"),
             "GitHub Repository Inventory and Posters",
         )
 
@@ -67,7 +63,7 @@ class PosterTests(unittest.TestCase):
         self.assertEqual(match[2], central.strftime("%Y-%m-%d %H:%M:%S %Z"))
         self.assertNotRegex(output, r"__(?:TITLE|PER_PAGE|PRODUCED_AT|PRODUCED_ISO)__")
 
-    def test_default_poster_uses_only_local_readmes_without_github(self):
+    def test_poster_uses_saved_inventory_not_changed_repository(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             repo = folder / "repos" / "TEST"
@@ -80,30 +76,28 @@ class PosterTests(unittest.TestCase):
                 "# TEST - Test Example Software Tool\n\nLocal description.\n",
                 encoding="utf-8",
             )
-            (folder / "DigitalGrinnell-Repository-Inventory.md").write_text(
-                (ROOT / "examples/Sample-Inventory.md").read_text(encoding="utf-8"),
-                encoding="utf-8",
-            )
-            gh = folder / "gh"
-            marker = folder / "gh-called"
-            gh.write_text(f"#!/bin/sh\necho called > '{marker}'\n", encoding="utf-8")
-            gh.chmod(0o755)
+            report = folder / "inventory.md"
+            report.write_text(inventory.render(inventory.scan(folder / "repos")), encoding="utf-8")
+            report.write_text(report.read_text(encoding="utf-8").replace(
+                "Local description.", r"Inventory \| description &amp; text."
+            ), encoding="utf-8")
+            (repo / "README.md").write_text("# Changed\n\nNew description.\n", encoding="utf-8")
             result = subprocess.run(
-                [sys.executable, str(SCRIPT), "--scan-dir", str(folder / "repos")],
-                cwd=folder, env={**os.environ, "PATH": str(folder)},
+                [sys.executable, str(SCRIPT), "--inventory", str(report)],
+                cwd=folder,
                 capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Found 1 acronym repos", result.stdout)
+            self.assertIn("Found 1 poster-eligible projects", result.stdout)
             output = (folder / "GitHub-Local-Apps-Poster.html").read_text(encoding="utf-8")
-            self.assertIn("Local description.", output)
-            self.assertNotIn("Digital Exhibit Metadata Organizer", output)
-            self.assertFalse(marker.exists())
+            self.assertIn("Inventory | description & text.", output)
+            self.assertNotIn("New description.", output)
 
     def test_script_data_and_title_are_safe_and_preserved(self):
         title = 'A "Quote" & </script> __PER_PAGE__'
         output = poster.build_html(
-            [{"name": "TEST", "description": "</script><script>bad()</script>"}],
+            [{"Project": "TEST", "Banner": "TEST", "Display name": "",
+              "Description": "</script><script>bad()</script>", "Homepage": "", "Status": ""}],
             title, 4,
         )
         self.assertEqual(output.count("</script>"), 1)
@@ -134,23 +128,23 @@ class PosterTests(unittest.TestCase):
                 (repo / ".git").mkdir(parents=True)
                 (repo / "README.md").write_text(readme, encoding="utf-8")
             output = folder / "poster.html"
+            report = folder / "inventory.md"
+            report.write_text(inventory.render(inventory.scan(folder)), encoding="utf-8")
             result = subprocess.run(
                 [
                     sys.executable, str(SCRIPT),
-                    "--scan-dir", str(folder),
+                    "--inventory", str(report),
                     "--output", str(output),
                 ],
                 capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("Found 2 acronym repos", result.stdout)
+            self.assertIn("Found 2 poster-eligible projects", result.stdout)
             html = output.read_text(encoding="utf-8")
             self.assertIn("Digital Exhibit Metadata Organizer", html)
             self.assertIn("production-footer", html)
 
     def test_metadata_drives_poster_and_inventory_without_changing_selection(self):
-        import generate_product_inventory as inventory
-
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             repo = folder / "TEST"
@@ -158,29 +152,31 @@ class PosterTests(unittest.TestCase):
             (repo / "README.md").write_text(
                 "# TEST - Test Example Software Tool\n\nLocal description.\n", encoding="utf-8"
             )
-            (repo / ".grip.yml").write_text(
-                'display_name: "Gallery Site"\napp: "Gallery Tool"\n'
+            (repo / "GRIP.yml").write_text(
+                'display_name: "Gallery Tool"\nbanner: "CUSTOM"\n'
+                'description: "Declared | description & detail"\n'
                 'homepage: "https://gallery.example.org/path?private=ignored"\nstatus: "active"\n',
                 encoding="utf-8",
             )
+            (repo / "main.py").write_text('import flet\nAPP_TITLE = "Wrong title"\n', encoding="utf-8")
             other = folder / "Other"
             (other / ".git").mkdir(parents=True)
-            (other / ".grip.yml").write_text('app: "Other Tool"\n', encoding="utf-8")
-
-            repos = poster.scan_local_repos(folder)
-            self.assertEqual([repo["name"] for repo in repos], ["TEST"])
+            (other / "GRIP.yml").write_text('banner: "OTHER"\n', encoding="utf-8")
+            report = folder / "inventory.md"
+            report.write_text(inventory.render(inventory.scan(folder)), encoding="utf-8")
+            repos = inventory.read_poster_fields(report)
+            self.assertEqual([repo["Project"] for repo in repos], ["TEST"])
             output = poster.build_html(repos, "Example", 5)
             match = re.search(r"const BLOCKS = (\[.*?\]);", output, re.S)
             assert match is not None
             block = json.loads(match[1])[0]
             self.assertEqual(block["fullName"], "Gallery Tool")
-            self.assertEqual(block["description"], "Local description.")
-            self.assertEqual(
-                block["metadata"], "Name: Gallery Site | https://gallery.example.org/path | Status: active"
-            )
+            self.assertEqual(block["acronym"], "CUSTOM")
+            self.assertEqual(block["description"], "Declared | description & detail")
+            self.assertEqual(block["metadata"], "https://gallery.example.org/path | Status: active")
             website, app = inventory.inspect(repo, "TEST").products
             self.assertEqual((website.name, website.url, app.name),
-                             ("Gallery Site", "https://gallery.example.org/path", "Gallery Tool"))
+                             ("Gallery Tool", "https://gallery.example.org/path", "Gallery Tool"))
             self.assertIn("declared active", website.evidence)
 
     def test_metadata_fallback_and_invalid_homepage(self):
@@ -190,21 +186,40 @@ class PosterTests(unittest.TestCase):
             (repo / "README.md").write_text(
                 "# TEST - Test Example Software Tool\n\nDescription.\n", encoding="utf-8"
             )
-            config = repo / ".grip.yml"
+            config = repo / "GRIP.yml"
             config.write_text(
                 'display_name: "Declared Name"\nhomepage: "https://user:secret@example.org/"\n'
                 'status: "active"\n', encoding="utf-8"
             )
-            repos = poster.scan_local_repos(repo.parent)
-            self.assertEqual(poster.resolve_full_name(repos[0]), "Declared Name")
+            report = repo.parent / "inventory.md"
+            report.write_text(inventory.render(inventory.scan(repo.parent)), encoding="utf-8")
+            repos = inventory.read_poster_fields(report)
+            self.assertEqual(repos[0]["Display name"], "Declared Name")
             output = poster.build_html(repos, "Example", 5)
             self.assertNotIn("secret", output)
             match = re.search(r"const BLOCKS = (\[.*?\]);", output, re.S)
             assert match is not None
             self.assertEqual(json.loads(match[1])[0]["metadata"], "")
             config.unlink()
-            self.assertEqual(poster.resolve_full_name(poster.scan_local_repos(repo.parent)[0]),
-                             "Test Example Software Tool")
+            report.write_text(inventory.render(inventory.scan(repo.parent)), encoding="utf-8")
+            fields = inventory.read_poster_fields(report)[0]
+            self.assertEqual(fields["Display name"], "Test Example Software Tool")
+            self.assertEqual(fields["Banner"], "TEST")
+
+    def test_invalid_or_old_inventory_fails_explicitly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "inventory.md"
+            report.write_text("# Old inventory\n", encoding="utf-8")
+            result = subprocess.run([sys.executable, str(SCRIPT), "--inventory", str(report)],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("regenerate the inventory", result.stderr)
+            report.write_text(inventory.render([inventory.Project("TEST", banner="TEST", poster=True)])
+                              .replace("| TEST |  | TEST", "broken row\n| TEST |  | TEST"), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(SCRIPT), "--inventory", str(report)],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("incomplete project metadata", result.stderr)
 
     def test_side_by_side_viewer_and_desktop_shortcut(self):
         with tempfile.TemporaryDirectory() as directory:

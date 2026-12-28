@@ -8,6 +8,8 @@ dist/
 *.html
 *.md
 !README.md
+!HELP.md
+!DATA-FIELD-MAPPING.md
 !VERSION.md
 !examples/*.html
 !examples/*.md

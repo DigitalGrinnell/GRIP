@@ -29,6 +29,18 @@ poster actions refresh the product inventory first. Use **Save settings** to
 store the fields in `~/GRIP-data/settings.json`; errors and help are shown in the app.
 **View inventory** opens the selected Markdown report inside GRIP and is enabled
 when that report exists.
+**Edit metadata** opens a filterable project list from that report. Select a
+project to open its form, then use the button beside a field to save just that
+field to its `GRIP.yml`; GRIP creates the file when needed and refreshes the
+inventory. Other unsaved field edits remain available when switching projects.
+Clearing a field restores its normal inventory fallback. Regenerate older
+inventories before editing; the report must belong to the selected scan
+directory. Symbolic-link projects are not editable.
+In the editor, blue text comes from `GRIP.yml`; red marks fields saved during
+the current editor session. Reopening the editor restores source-based colors.
+In the project list, blue identifies a regular `GRIP.yml` file, gray identifies
+projects in `.out-of-the-way`, and red marks projects saved in this session.
+Red takes precedence over gray, which takes precedence over blue.
 The status and log show each project as the inventory scan runs.
 Edit [HELP.md](HELP.md) to change the in-app Help; close and reopen Help to
 reload it. The packaged app in this project's `dist` folder reads that same
@@ -142,26 +154,39 @@ credentials, query strings, and fragments are omitted.
 
 GRIP infers products from local evidence such as CNAME files, Hugo/Jekyll
 configuration, deployment notes in READMEs, Xcode app schemes, and Python app
-entry points. A declared or documented deployment hostname takes precedence
-over a conflicting CNAME. GRIP does not contact GitHub or test website uptime. If inference
-misses a product, declare it in the project's `.grip.yml` using these top-level
-scalar fields (omit fields that don't apply):
+entry points. A declared homepage overrides discovered website URLs; otherwise,
+a documented hostname takes precedence over a conflicting CNAME. GRIP does not
+contact GitHub or test website uptime. Supply authoritative values in the
+project's `GRIP.yml` using these top-level scalar fields (omit fields that
+don't apply):
+
+Rename existing `.grip.yml` files to `GRIP.yml`; the old filename is no longer
+read.
 
 ```yaml
 display_name: "Example Project"
+banner: "EXAMPLE"
+description: "A short project description."
 homepage: "https://project.example.org/"
 status: "active"
-app: "Example Desktop App"
 ```
 
-Use the same `app` name in projects that produce the same app. The generated
-report is local and ignored by Git.
+`display_name` is the project full name and names detected products; `banner`
+is the poster's large text and defaults to the directory name. Missing values
+are filled from local evidence where available. GRIP detects whether an app
+exists from repository files; neither `display_name` nor `banner` declares an
+app. The former `app` setting is no longer recognized and must be migrated.
+The generated report is local and ignored by Git.
 
-For acronym-named Git repositories included in the poster, `app` supplies the
-full name; if absent, `display_name` is used instead. A distinct `display_name`,
-valid `homepage`, and the homepage's `status` appear below the description.
-Without a declared name, the poster uses the README as before. Previously saved
-browser edits override regenerated text; **Reset Layout** discards those edits.
+The inventory's **Project metadata** table is the source for poster blocks.
+The GUI and launcher refresh the inventory before producing a poster. When
+running the poster generator directly, first generate an inventory and pass it
+with `--inventory`; the default is the inventory beside the scripts.
+Previously saved browser edits override regenerated text; **Reset Layout**
+discards those edits.
+
+See [DATA-FIELD-MAPPING.md](DATA-FIELD-MAPPING.md) for the current sources,
+precedence rules, and destinations in both reports.
 
 ## Public Examples and Private Reports
 

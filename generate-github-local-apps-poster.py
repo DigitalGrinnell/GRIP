@@ -2,11 +2,7 @@
 
 """Generate a printable letter-size poster of acronym repos/apps.
 
-Scans a directory of local git clones (default: ~/GitHub) for repositories
-whose names are all-caps acronyms (e.g. SHOW, GEMS, DART). For each one it
-gathers the full name and description from the repo's README.md (where
-the expansion is validated against the acronym's initials). It then writes an
-HTML poster where
+Reads the generated product inventory and writes an HTML poster where
 each app appears in its own full-width block:
 
     Full Name        (smaller font, on top)
@@ -36,20 +32,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from generate_product_inventory import read, setting, website_url
+from generate_product_inventory import read_poster_fields
 from grip_version import get_version
-
-# Manual overrides for acronym -> full name, used when the description does not
-# contain the expansion (or gets it wrong). Add entries here as needed.
-FULL_NAME_OVERRIDES: dict[str, str] = {
-    # "CABB": "Clear Alma Bib Bindings",
-}
-
-ACRONYM_RE = re.compile(r"^[A-Z]{2,10}$")
-
-# Lowercase connector words that may appear (unabbreviated) inside an expansion,
-# e.g. "Omeka Asset Transformation and Staging" for OATS.
-CONNECTORS = {"and", "of", "for", "the", "a", "an", "in", "to", "with"}
 
 # Dark, saturated colors that remain legible when printed; blocks cycle
 # through these, and every element within a block shares its color.
@@ -67,14 +51,13 @@ BLOCK_COLORS = [
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Build a printable poster of acronym repos from local git clones."
+        description="Build a printable poster from a GRIP product inventory."
     )
     parser.add_argument("--version", action="version", version=f"GRIP v{get_version()}")
     parser.add_argument(
-        "--scan-dir",
-        default="~/GitHub",
-        help="Directory of local git clones to scan for acronym repos "
-        "(default: ~/GitHub)",
+        "--inventory",
+        default=str(Path(__file__).with_name("GitHub-Product-Inventory.md")),
+        help="Generated GRIP product inventory to use as the poster's source",
     )
     parser.add_argument(
         "--output",
@@ -94,197 +77,6 @@ def parse_args() -> argparse.Namespace:
         "(default: 5)",
     )
     return parser.parse_args()
-
-
-def _acrostic(words: list[str], acronym: str) -> str:
-    """Find consecutive capitalized words (connectors allowed between them)
-    whose initials spell the acronym; return the matched phrase or ""."""
-    for start in range(len(words)):
-        i = start
-        taken: list[str] | None = []
-        for letter in acronym:
-            while taken and i < len(words) and words[i].lower() in CONNECTORS:
-                taken.append(words[i])
-                i += 1
-            if i < len(words) and words[i][0].isupper() and words[i][0] == letter:
-                taken.append(words[i])
-                i += 1
-            else:
-                taken = None
-                break
-        if taken:
-            return " ".join(taken)
-    return ""
-
-
-def _expansion_candidates(acronym: str, text: str, anchored: bool):
-    """Yield possible expansions of the acronym found in text, best-first."""
-    acro = re.escape(acronym)
-
-    # "ACRO - Full Name." / "ACRO: Full Name" (dash must be free-standing so
-    # compound names like "LAMP-AI" don't match; stops at ".;:(" quote,
-    # newline, or another free-standing dash).
-    pattern = rf"{acro}\s*(?::|\s[-–—])\s*(.+?)(?:\s+[-–—]\s+|[.;:(\"\n]|$)"
-    if anchored:
-        match = re.match(pattern, text)
-        if match:
-            yield match.group(1).strip()
-    else:
-        for match in re.finditer(pattern, text):
-            yield match.group(1).strip()
-
-    # "Full Name (ACRO)" (single line)
-    for match in re.finditer(rf"((?:[A-Z][\w'-]*[ \t]+)+)\({acro}\)", text):
-        yield match.group(1).strip()
-
-    # "ACRO (Full Name)" -- only if the initials spell the acronym.
-    for match in re.finditer(rf"{acro}\s*\(([^)]{{3,}})\)", text):
-        candidate = match.group(1).strip()
-        if _acrostic(re.findall(r"[A-Za-z][\w'-]*", candidate), acronym):
-            yield candidate
-
-    # "ACRO stands for Full Name"
-    match = re.search(
-        rf"{acro}\s+stands\s+for\s+([^,.;\n]+)", text, re.IGNORECASE
-    )
-    if match:
-        yield match.group(1).strip()
-
-    # Acrostic anywhere in the text.
-    found = _acrostic(re.findall(r"[A-Za-z][\w'-]*", text), acronym)
-    if found:
-        yield found
-
-
-def extract_full_name(
-    acronym: str, text: str, anchored: bool = True, validate: bool = False
-) -> str:
-    """Best-effort extraction of the acronym's expansion from text.
-
-    With anchored=True the "ACRO - Full Name" form must start the text (suited
-    to repo descriptions); with anchored=False it may appear anywhere (suited
-    to README contents). With validate=True, candidates whose initials do not
-    spell the acronym are rejected -- recommended for README text, which may
-    be stale or copied from another project.
-    """
-    if acronym in FULL_NAME_OVERRIDES:
-        return FULL_NAME_OVERRIDES[acronym]
-
-    for candidate in _expansion_candidates(acronym, text, anchored):
-        if not candidate:
-            continue
-        if validate and not _acrostic(
-            re.findall(r"[A-Za-z][\w'-]*", candidate), acronym
-        ):
-            continue
-        return candidate
-    return ""
-
-
-def trim_description(acronym: str, full_name: str, description: str) -> str:
-    """Drop a leading expansion of the acronym already shown above it."""
-    if full_name:
-        acro = re.escape(acronym)
-        name = re.escape(full_name)
-        patterns = (
-            # "ACRO - Full Name." / "ACRO is the Full Name." / "Full Name (ACRO) is"
-            rf"^(?:{acro}\s*(?:[-–—:]\s*|is\s+|stands\s+for\s+)?)?(?:[Tt]he\s+)?"
-            rf"{name}\s*(?:\({acro}\)\s*)?(?:is\s+)?[\s.,:–—-]*",
-            # "ACRO (Full Name) is"
-            rf"^{acro}\s*\(\s*{name}\s*\)[\s,:–—-]*(?:is\s+)?",
-        )
-        for pattern in patterns:
-            trimmed = re.sub(pattern, "", description, count=1)
-            if trimmed != description:
-                return (trimmed[0].upper() + trimmed[1:]) if trimmed else ""
-    return description
-
-
-def readme_excerpt(repo_dir: Path, max_lines: int = 60) -> str:
-    """Return the first lines of the repo's README, or ""."""
-    for candidate in ("README.md", "README.markdown", "README.txt", "README"):
-        readme = repo_dir / candidate
-        if readme.exists():
-            try:
-                text = readme.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                return ""
-            return "\n".join(text.splitlines()[:max_lines])
-    return ""
-
-
-def first_paragraph(readme_text: str) -> str:
-    """Return the first prose paragraph of a README (skipping front matter,
-    headings, badges, and markup) for use as a fallback description."""
-    lines = readme_text.splitlines()
-    if lines and lines[0].strip() == "---":  # skip YAML front matter
-        for index in range(1, len(lines)):
-            if lines[index].strip() == "---":
-                lines = lines[index + 1 :]
-                break
-    paragraph: list[str] = []
-    for line in lines:
-        stripped = re.sub(r"<[^>]+>", "", line)                      # HTML tags
-        stripped = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", stripped)     # images
-        stripped = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", stripped) # links
-        stripped = stripped.replace("**", "").replace("`", "").strip()
-        if not stripped or stripped.startswith(("#", "```", "---", "|", ">")):
-            if paragraph:
-                break
-            continue
-        paragraph.append(stripped)
-    return " ".join(paragraph)
-
-
-def scan_local_repos(scan_dir: Path) -> list[dict]:
-    """Find local acronym-named git clones."""
-    repos: list[dict] = []
-    for entry in sorted(scan_dir.iterdir()):
-        name = entry.name
-        if (
-            not entry.is_dir()
-            or not ACRONYM_RE.match(name)
-            or not (entry / ".git").exists()
-        ):
-            continue
-
-        readme = readme_excerpt(entry)
-        metadata = read(entry, ".grip.yml")
-
-        repos.append(
-            {
-                "name": name,
-                "description": first_paragraph(readme),
-                "readme": readme,
-                "display_name": setting(metadata, "display_name"),
-                "app": setting(metadata, "app"),
-                "homepage": website_url(setting(metadata, "homepage")),
-                "status": setting(metadata, "status"),
-            }
-        )
-    return repos
-
-
-def resolve_full_name(repo: dict) -> str:
-    """Prefer a declared name, then extract the expansion from the README.
-
-    README-sourced candidates must pass acrostic validation (their initials
-    must spell the acronym) because a README can be stale or copied from
-    another project; the curated description is trusted as-is.
-    """
-    acronym = repo["name"]
-    if declared := repo.get("app") or repo.get("display_name"):
-        return declared
-    if acronym in FULL_NAME_OVERRIDES:
-        return FULL_NAME_OVERRIDES[acronym]
-
-    readme = repo.get("readme", "")
-    if readme:
-        candidate = extract_full_name(acronym, readme, anchored=False, validate=True)
-        if candidate:
-            return candidate
-
-    return extract_full_name(acronym, repo["description"])
 
 
 # Template placeholders are filled in by build_html.
@@ -732,26 +524,22 @@ render();
 """
 
 
-def build_html(repos: list[dict], title: str, per_page: int) -> str:
+def build_html(repos: list[dict[str, str]], title: str, per_page: int) -> str:
     if per_page < 1:
         raise ValueError("per_page must be at least 1")
     blocks = []
     for index, repo in enumerate(repos):
-        full_name = resolve_full_name(repo)
-        description = trim_description(repo["name"], full_name, repo["description"])
         metadata = []
-        if repo.get("display_name") and repo["display_name"] != full_name:
-            metadata.append(f'Name: {repo["display_name"]}')
-        if repo.get("homepage"):
-            metadata.append(repo["homepage"])
-            if repo.get("status"):
-                metadata.append(f'Status: {repo["status"]}')
+        if repo["Homepage"]:
+            metadata.append(repo["Homepage"])
+            if repo["Status"]:
+                metadata.append(f'Status: {repo["Status"]}')
         blocks.append(
             {
-                "id": repo["name"],
-                "acronym": repo["name"],
-                "fullName": full_name or "(full name?)",
-                "description": description or "(no description)",
+                "id": repo["Project"],
+                "acronym": repo["Banner"],
+                "fullName": repo["Display name"] or "(full name?)",
+                "description": repo["Description"] or "(no description)",
                 "metadata": " | ".join(metadata),
                 "color": BLOCK_COLORS[index % len(BLOCK_COLORS)],
             }
@@ -783,24 +571,23 @@ def main() -> int:
         print("ERROR: --per-page must be at least 1", file=sys.stderr)
         return 1
 
-    scan_dir = Path(args.scan_dir).expanduser()
-    if not scan_dir.is_dir():
-        print(f"ERROR: scan directory not found: {scan_dir}", file=sys.stderr)
+    inventory = Path(args.inventory).expanduser()
+    try:
+        repos = read_poster_fields(inventory)
+    except (OSError, UnicodeError, ValueError) as error:
+        print(f"ERROR: cannot read inventory: {error}", file=sys.stderr)
         return 1
 
-    repos = scan_local_repos(scan_dir)
-
     if not repos:
-        print("ERROR: no acronym repositories found.", file=sys.stderr)
+        print("ERROR: no poster-eligible projects found in inventory.", file=sys.stderr)
         return 1
 
     output_path = Path(args.output)
     output_path.write_text(build_html(repos, args.title, args.per_page), encoding="utf-8")
 
-    print(f"Found {len(repos)} acronym repos:")
+    print(f"Found {len(repos)} poster-eligible projects:")
     for repo in repos:
-        full = resolve_full_name(repo) or "(full name not found)"
-        print(f"  {repo['name']:<10} [local    ] {full}")
+        print(f"  {repo['Project']:<10} {repo['Display name'] or '(full name not found)'}")
     print(f"\nWrote poster: {output_path.resolve()}")
     return 0
 

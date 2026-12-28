@@ -31,7 +31,7 @@ if [[ "$MODE" == "inventory" ]]; then
 fi
 
 python3 "$SCRIPT_DIR/generate-github-local-apps-poster.py" \
-  --scan-dir "$HOME/GitHub" \
+  --inventory "$SCRIPT_DIR/GitHub-Product-Inventory.md" \
   --output "$OUTPUT"
 
 if [[ "$MODE" == "desktop" ]]; then

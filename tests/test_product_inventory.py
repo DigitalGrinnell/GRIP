@@ -55,13 +55,15 @@ class ProductInventoryTests(unittest.TestCase):
     def test_archive_is_only_a_container_and_shared_products_are_ranked(self):
         old = self.archive / "Old"
         new = self.workspace / "New"
-        self.write(self.archive / ".grip.yml", "homepage: https://unrelated.example.org/\n")
+        self.write(self.archive / "GRIP.yml", "homepage: https://unrelated.example.org/\n")
         self.write(old / "hugo-site/config/_default/hugo.yaml", "baseURL: http://SITE.example.org/gallery\n")
         self.write(old / "main.py", 'import flet as ft\nAPP_TITLE = "Gallery Tool"\n')
-        self.write(new / ".grip.yml", 'homepage: "https://site.example.org/gallery/"\napp: "Gallery Tool"\n')
+        self.write(new / "GRIP.yml", 'homepage: "https://site.example.org/gallery/"\n'
+                                      'display_name: "Gallery Tool"\nbanner: "NEW"\n')
+        self.write(new / "main.py", "import flet\n")
         self.commit(old, "2025-02-03T09:00:00-06:00")
         self.commit(new, "2025-10-02T23:00:00-05:00")
-        self.write(new / ".grip.yml", (new / ".grip.yml").read_text() + 'status: "active"\n')
+        self.write(new / "GRIP.yml", (new / "GRIP.yml").read_text() + 'status: "active"\n')
         (self.archive / "Unreachable").symlink_to(self.workspace / "not-mounted", target_is_directory=True)
 
         projects = inventory.scan(self.workspace)
@@ -73,7 +75,7 @@ class ProductInventoryTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertIn("| New | 2025-10-02 23:00:00 CDT (Git HEAD commit) | Newest |", rows[0])
             self.assertIn("| .out-of-the-way/Old | 2025-02-03 09:00:00 CST (Git HEAD commit) | Older |", rows[1])
-        self.assertIn(".grip.yml; declared active; Tracked edits not included in commit date", report)
+        self.assertIn("GRIP.yml; declared active; Tracked edits not included in commit date", report)
         self.assertIn("Symbolic link; target not inspected | Unknown", report)
         self.assertNotIn("unrelated.example.org", report)
 
@@ -131,7 +133,7 @@ class ProductInventoryTests(unittest.TestCase):
         subprocess.run(command, check=True, capture_output=True)
         first = output.read_text()
         self.assertIn("hugo.toml; no deployment URL found", first)
-        self.assertNotIn("old.example.org", first)
+        self.assertNotIn("| https://old.example.org/ |", first)
         self.assertIn("No product detected | 2024-03-09 10:00:00 CST (File mtime)", first)
         self.write(site / "README.md", "| https://current.example.org/ | `main` deployed to Azure |\n")
         subprocess.run(command, check=True, capture_output=True)
@@ -180,7 +182,8 @@ class ProductInventoryTests(unittest.TestCase):
         output = script_dir / inventory.OUTPUT
 
         for index, args in enumerate((["poster"], ["desktop"], ["inventory"])):
-            self.write(home / f"GitHub/Project-{index}/.grip.yml", f"app: Tool-{index}\n")
+            self.write(home / f"GitHub/Project-{index}/GRIP.yml", f"display_name: Tool-{index}\n")
+            self.write(home / f"GitHub/Project-{index}/main.py", "import flet\n")
             subprocess.run(["bash", str(script_dir / "run.sh"), *args], env=env,
                            check=True, capture_output=True)
             self.assertIn(f"| Project-{index} | App | Tool-{index} |", output.read_text())
@@ -231,16 +234,112 @@ class ProductInventoryTests(unittest.TestCase):
         self.write(repo / "README.md", "# TEST\n\nA local test.\n")
         product_output = self.workspace / "inventory.md"
         poster_output = self.workspace / "poster.html"
-        for script, output in (
-            ("generate_product_inventory.py", product_output),
-            ("generate-github-local-apps-poster.py", poster_output),
-        ):
-            subprocess.run(
-                [sys.executable, str(scripts / script), "--scan-dir", str(repo.parent),
-                 "--output", str(output)],
-                check=True, capture_output=True, text=True,
-            )
+        subprocess.run(
+            [sys.executable, str(scripts / "generate_product_inventory.py"), "--scan-dir", str(repo.parent),
+             "--output", str(product_output)], check=True, capture_output=True, text=True,
+        )
+        subprocess.run(
+            [sys.executable, str(scripts / "generate-github-local-apps-poster.py"), "--inventory",
+             str(product_output), "--output", str(poster_output)], check=True, capture_output=True, text=True,
+        )
+        for output in (product_output, poster_output):
             self.assertIn("GRIP v2.4", output.read_text(encoding="utf-8"))
+
+    def test_declared_fields_override_harvested_and_legacy_app_is_ignored(self):
+        project = self.workspace / "TEST"
+        self.write(project / "GRIP.yml",
+                   'display_name: "Declared Name"\nbanner: "CUSTOM"\n'
+                   'description: "Explicit description"\nhomepage: "https://current.example.org/"\n'
+                   'app: "Obsolete Name"\n')
+        self.write(project / "README.md", "# TEST - Test Example Software Tool\n\nHarvested description.\n")
+        self.write(project / "main.py", 'import flet\nAPP_TITLE = "Harvested Name"\n')
+        self.write(project / "hugo.toml", 'baseURL = "https://other.example.org/"\n')
+        result = inventory.inspect(project, "TEST")
+        self.assertEqual((result.display_name, result.banner, result.description),
+                         ("Declared Name", "CUSTOM", "Explicit description"))
+        self.assertEqual([(p.kind, p.name, p.url) for p in result.products], [
+            ("Website", "Declared Name", "https://current.example.org/"),
+            ("App", "Declared Name", ""),
+        ])
+        self.assertNotIn("Obsolete Name", inventory.render([result]))
+
+    def test_metadata_uses_new_filename_and_does_not_change_old_file(self):
+        project = self.workspace / "TEST"
+        self.write(project / ".grip.yml", 'display_name: "Old filename"\n')
+        self.assertNotEqual(inventory.inspect(project, "TEST").display_name, "Old filename")
+        self.write(project / "GRIP.yml", 'display_name: "New filename"\n')
+        self.assertEqual(inventory.inspect(project, "TEST").display_name, "New filename")
+        inventory.save_metadata_field(self.workspace, "TEST", "display_name", "Updated")
+        self.assertEqual(inventory.setting((project / "GRIP.yml").read_text(), "display_name"), "Updated")
+        self.assertEqual((project / ".grip.yml").read_text(), 'display_name: "Old filename"\n')
+
+    def test_metadata_does_not_declare_an_app_and_default_banner_is_directory(self):
+        project = self.workspace / "SITE"
+        self.write(project / "GRIP.yml", 'display_name: "Site Name"\napp: "Ignored"\n')
+        result = inventory.inspect(project, "SITE")
+        self.assertEqual(result.banner, "SITE")
+        self.assertEqual(result.display_name, "Site Name")
+        self.assertEqual(result.products, [])
+
+    def test_report_records_only_effective_declared_metadata_sources(self):
+        project = self.workspace / "TEST--APP"
+        self.write(project / "GRIP.yml",
+                   'display_name: "Declared"\nbanner: ""\ndescription: "Config description"\n'
+                   'homepage: "https://user:secret@example.org/"\nstatus: "active"\n')
+        self.write(project / "README.md", "# TEST\n\nFallback description.\n")
+        report = self.workspace / "inventory.md"
+        report.write_text(inventory.render(inventory.scan(self.workspace)), encoding="utf-8")
+        self.assertEqual(inventory.read_metadata_sources(report), {"TEST--APP": {
+            "Display name": "Declared", "Description": "Config description", "Status": "active",
+        }})
+        self.assertNotIn("TEST--APP", next(
+            line for line in report.read_text().splitlines() if line.startswith("<!-- GRIP metadata sources:")
+        ))
+        report.write_text("# Old inventory\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "regenerate"):
+            inventory.read_metadata_sources(report)
+
+    def test_saving_metadata_preserves_other_fields_and_round_trips_quotes(self):
+        project = self.workspace / "TEST"
+        self.write(project / "GRIP.yml",
+                   '# Existing comment\ndisplay_name: "Old" # Keep this\ncustom: value\n')
+        value = 'A "quoted" name \\ and apostrophe\'s'
+        inventory.save_metadata_field(self.workspace, "TEST", "display_name", value)
+        content = (project / "GRIP.yml").read_text(encoding="utf-8")
+        self.assertIn("# Existing comment", content)
+        self.assertIn("# Keep this", content)
+        self.assertIn("custom: value", content)
+        self.assertEqual(inventory.setting(content, "display_name"), value)
+        inventory.save_metadata_field(self.workspace, "TEST", "banner", "TEST")
+        self.assertEqual(inventory.setting((project / "GRIP.yml").read_text(), "banner"), "TEST")
+        (project / "GRIP.yml").write_bytes(b'display_name: "Old" # note\r\ncustom: value\r\n')
+        inventory.save_metadata_field(self.workspace, "TEST", "display_name", "New")
+        inventory.save_metadata_field(self.workspace, "TEST", "banner", "TEST")
+        self.assertEqual((project / "GRIP.yml").read_bytes(),
+                         b'display_name: "New" # note\r\ncustom: value\r\nbanner: "TEST"\r\n')
+
+    def test_metadata_save_rejects_unsafe_paths_and_invalid_values(self):
+        project = self.workspace / "TEST"
+        project.mkdir()
+        (self.workspace / "LINK").symlink_to(project, target_is_directory=True)
+        for path in ("../outside", "LINK", ".out-of-the-way/../TEST"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                inventory.save_metadata_field(self.workspace, path, "banner", "X")
+        with self.assertRaises(ValueError):
+            inventory.save_metadata_field(self.workspace, "TEST", "homepage", "https://u:pw@example.org")
+        with self.assertRaises(ValueError):
+            inventory.save_metadata_field(self.workspace, "TEST", "description", "multiple\nlines")
+        self.write(project / "GRIP.yml", "banner: one\nbanner: two\n")
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            inventory.save_metadata_field(self.workspace, "TEST", "banner", "THREE")
+        self.assertEqual((project / "GRIP.yml").read_text(), "banner: one\nbanner: two\n")
+        (project / "GRIP.yml").unlink()
+        other_file = self.workspace / "external.yml"
+        other_file.write_text('banner: "outside"\n')
+        (project / "GRIP.yml").symlink_to(other_file)
+        with self.assertRaisesRegex(ValueError, "symbolic link"):
+            inventory.save_metadata_field(self.workspace, "TEST", "banner", "THREE")
+        self.assertEqual(other_file.read_text(), 'banner: "outside"\n')
 
 
 if __name__ == "__main__":
